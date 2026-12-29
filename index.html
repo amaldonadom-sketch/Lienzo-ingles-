@@ -1,0 +1,1992 @@
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>EnglishBoard Pro — Pizarra Infinita, Fonética IPA, Estructuras & IA</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Fuente Inter + JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
+
+  <!-- Font Awesome 6 -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+
+  <!-- PDF.js (Importar PDF / Papers) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+
+  <!-- jsPDF + html2canvas (Exportación PDF completa) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+
+  <!-- Firebase Compat (Auth Google + Firestore en tiempo real) -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    html, body {
+      margin: 0; padding: 0;
+      width: 100%; height: 100%;
+      overflow: hidden;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background-color: #121418;
+      color: #f1f5f9;
+      touch-action: none;
+    }
+    input, textarea, select, [contenteditable="true"] {
+      user-select: text;
+      -webkit-user-select: text;
+    }
+    code, pre, .font-mono { font-family: 'JetBrains Mono', monospace; }
+
+    /* Capas del lienzo infinito */
+    #viewport {
+      position: fixed; inset: 0;
+      width: 100vw; height: 100vh;
+      overflow: hidden;
+      cursor: crosshair;
+      background-color: #121418;
+    }
+    #bgWorldLayer {
+      position: absolute; top: 0; left: 0; width: 0; height: 0;
+      transform-origin: 0 0; pointer-events: none; z-index: 5;
+    }
+    #boardCanvas {
+      position: absolute; inset: 0;
+      width: 100%; height: 100%;
+      display: block; touch-action: none; z-index: 10;
+    }
+    #worldLayer {
+      position: absolute; top: 0; left: 0; width: 0; height: 0;
+      transform-origin: 0 0; pointer-events: none; z-index: 15;
+    }
+
+    .world-item {
+      position: absolute;
+      pointer-events: auto;
+      border-radius: 12px;
+      transition: box-shadow 0.15s ease;
+    }
+    .world-item iframe {
+      transform: translateZ(0);
+      will-change: transform;
+      backface-visibility: hidden;
+    }
+    .world-item.locked { pointer-events: none; }
+    .world-item.selected {
+      outline: 2px dashed #38bdf8;
+      outline-offset: 4px;
+      box-shadow: 0 0 0 4px rgba(56, 189, 248, 0.18);
+    }
+    .world-item-bar { opacity: 0; transition: opacity 0.15s ease; }
+    .world-item:hover .world-item-bar,
+    .world-item.selected .world-item-bar,
+    .world-item:focus-within .world-item-bar { opacity: 1; }
+
+    .resize-handle {
+      position: absolute; right: -9px; bottom: -9px;
+      width: 22px; height: 22px;
+      background: #38bdf8; border: 2px solid #0f172a; border-radius: 50%;
+      cursor: nwse-resize; opacity: 0; transition: opacity 0.15s ease;
+      display: flex; align-items: center; justify-content: center; z-index: 25;
+    }
+    .world-item:hover .resize-handle, .world-item.selected .resize-handle { opacity: 1; }
+
+    .thin-scroll::-webkit-scrollbar { width: 5px; height: 5px; }
+    .thin-scroll::-webkit-scrollbar-track { background: transparent; }
+    .thin-scroll::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.28); border-radius: 999px; }
+
+    .glass-panel {
+      background: rgba(18, 20, 26, 0.94);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(148, 163, 184, 0.16);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+    }
+    .platinum-panel {
+      background: linear-gradient(145deg, rgba(24, 28, 36, 0.98), rgba(14, 17, 23, 0.99));
+      backdrop-filter: blur(18px);
+      border: 1px solid rgba(203, 213, 225, 0.18);
+      box-shadow: 0 22px 54px rgba(0, 0, 0, 0.72);
+    }
+
+    .tool-btn { transition: all 0.15s ease; }
+    .tool-btn.active {
+      background: #0284c7; color: #ffffff;
+      box-shadow: 0 0 12px rgba(2, 132, 199, 0.55);
+    }
+    .ui-overlay { pointer-events: auto; }
+
+    @keyframes pulseRed {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); }
+      50% { box-shadow: 0 0 0 8px rgba(239, 68, 68, 0); }
+    }
+    .mic-recording { background: #dc2626 !important; color: #fff !important; animation: pulseRed 1.2s infinite; }
+
+    /* Estilos bloques Notion/Obsidian */
+    .notion-render h1 { font-size: 1.35em; font-weight: 700; margin: 4px 0; color: #f8fafc; border-bottom: 1px solid rgba(148,163,184,0.2); padding-bottom: 2px; }
+    .notion-render h2 { font-size: 1.15em; font-weight: 700; margin: 4px 0; color: #bae6fd; }
+    .notion-render .callout { background: rgba(56, 189, 248, 0.12); border-left: 3px solid #38bdf8; padding: 6px 10px; border-radius: 6px; margin: 5px 0; }
+    .notion-render details { background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(148,163,184,0.2); border-radius: 8px; padding: 5px 8px; margin: 5px 0; }
+    .notion-render details summary { cursor: pointer; font-weight: 600; color: #7dd3fc; }
+    .notion-render pre { background: #0b0e14; border: 1px solid #1e293b; padding: 6px 8px; border-radius: 6px; overflow-x: auto; font-size: 0.85em; margin: 4px 0; }
+    .notion-render table { width: 100%; border-collapse: collapse; margin: 5px 0; font-size: 0.88em; }
+    .notion-render th, .notion-render td { border: 1px solid rgba(148,163,184,0.28); padding: 3px 6px; }
+    .notion-render th { background: rgba(51, 65, 85, 0.5); }
+    .wikilink-pill {
+      display: inline-block; padding: 0 5px; border-radius: 5px;
+      background: rgba(139, 92, 246, 0.25); color: #c4b5fd;
+      border: 1px solid rgba(167, 139, 250, 0.45); cursor: pointer; font-weight: 600;
+    }
+    .tag-pill {
+      display: inline-block; padding: 0 5px; border-radius: 999px;
+      background: rgba(16, 185, 129, 0.2); color: #6ee7b7;
+      border: 1px solid rgba(52, 211, 153, 0.35); cursor: pointer; font-size: 0.88em;
+    }
+
+    /* Botones de signos fonéticos IPA */
+    .ipa-card {
+      transition: transform 0.12s ease, border-color 0.12s ease;
+      cursor: pointer;
+    }
+    .ipa-card:hover {
+      transform: translateY(-2px) scale(1.04);
+      border-color: #38bdf8;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ==================== LIENZO INFINITO (3 CAPAS) ==================== -->
+  <div id="viewport">
+    <div id="bgWorldLayer"></div>
+    <canvas id="boardCanvas"></canvas>
+    <div id="worldLayer"></div>
+  </div>
+
+  <!-- Overlay Drag & Drop -->
+  <div id="dropOverlay" class="fixed inset-0 z-50 hidden items-center justify-center bg-sky-950/75 backdrop-blur-sm border-4 border-dashed border-sky-400 pointer-events-none">
+    <div class="text-center p-8 rounded-2xl bg-slate-900/95 shadow-2xl">
+      <i class="fa-solid fa-cloud-arrow-up text-5xl text-sky-400 mb-3"></i>
+      <p class="text-xl font-semibold text-white">Suelta aquí tu PDF (paper), imagen, video o audio</p>
+      <p class="text-sm text-slate-300 mt-1">Se insertará en tu posición actual del lienzo</p>
+    </div>
+  </div>
+
+  <!-- ==================== BARRA SUPERIOR COMPACTA ==================== -->
+  <header class="fixed top-2 left-1/2 -translate-x-1/2 z-30 w-[98vw] max-w-[1520px] ui-overlay">
+    <div class="glass-panel rounded-2xl px-2 py-1.5 flex items-center gap-1 overflow-x-auto thin-scroll">
+
+      <!-- 0. Cuadernos + Grafo + Configuración -->
+      <div class="flex items-center gap-1 pr-2 border-r border-slate-700/70 shrink-0">
+        <button id="toggleNotebookDrawerBtn" title="Cuadernos, Backlinks y Etiquetas" class="px-2 h-9 rounded-xl flex items-center gap-1.5 text-[11px] font-semibold bg-slate-800/90 text-sky-300 hover:bg-slate-700 transition">
+          <i class="fa-solid fa-book-open"></i><span id="activePageBadge" class="max-w-[96px] truncate hidden sm:inline">English 1</span>
+        </button>
+        <button id="openGraphBtn" title="Vista de Grafo (Obsidian)" class="w-9 h-9 rounded-xl flex items-center justify-center text-violet-300 hover:bg-slate-700/70"><i class="fa-solid fa-diagram-project text-sm"></i></button>
+        <button id="openShareBtn" title="Modo Espejo PC ↔ Tablet y Salas" class="px-2 h-9 rounded-xl flex items-center gap-1 text-[11px] font-semibold bg-emerald-950/70 border border-emerald-600/40 text-emerald-300 hover:bg-emerald-900/60 transition">
+          <i class="fa-solid fa-users"></i><span id="roomBadgeText" class="hidden md:inline">Espejo</span>
+        </button>
+        <button id="openSettingsBtn" title="Configuración: Gemini API Key + Firebase / Google" class="w-9 h-9 rounded-xl flex items-center justify-center text-slate-300 hover:bg-slate-700/70 relative">
+          <i class="fa-solid fa-gear text-sm"></i>
+          <span id="cloudStatusDot" class="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-slate-500"></span>
+        </button>
+      </div>
+
+      <!-- 1. Herramientas de trazo y notas -->
+      <div class="flex items-center gap-1 pr-2 border-r border-slate-700/70 shrink-0">
+        <button data-tool="pen" title="Bolígrafo (Alt+P)" class="tool-btn active w-9 h-9 rounded-xl flex items-center justify-center text-slate-200 hover:bg-slate-700/70"><i class="fa-solid fa-pen text-sm"></i></button>
+        <button data-tool="highlighter" title="Resaltador (Alt+H)" class="tool-btn w-9 h-9 rounded-xl flex items-center justify-center text-slate-200 hover:bg-slate-700/70"><i class="fa-solid fa-highlighter text-sm"></i></button>
+        <button data-tool="eraser" title="Borrador (Alt+E)" class="tool-btn w-9 h-9 rounded-xl flex items-center justify-center text-slate-200 hover:bg-slate-700/70"><i class="fa-solid fa-eraser text-sm"></i></button>
+        <button data-tool="select-lasso" title="Seleccionador Lazo (Alt+L)" class="tool-btn w-9 h-9 rounded-xl flex items-center justify-center text-slate-200 hover:bg-slate-700/70"><i class="fa-solid fa-lasso text-sm"></i></button>
+        <button data-tool="select-rect" title="Seleccionador Rectángulo (Alt+R)" class="tool-btn w-9 h-9 rounded-xl flex items-center justify-center text-slate-200 hover:bg-slate-700/70"><i class="fa-regular fa-square-full border border-dashed border-current p-0.5 rounded-sm text-[11px]"></i></button>
+        <button data-tool="note" title="Bloque Nota Notion (Alt+T)" class="tool-btn w-9 h-9 rounded-xl flex items-center justify-center text-violet-300 hover:bg-slate-700/70"><i class="fa-solid fa-file-lines text-sm"></i></button>
+        <button data-tool="hand" title="Mano / Mover (Alt+G)" class="tool-btn w-9 h-9 rounded-xl flex items-center justify-center text-slate-200 hover:bg-slate-700/70"><i class="fa-regular fa-hand text-sm"></i></button>
+      </div>
+
+      <!-- 2. Colores + Grosor + Solo S Pen -->
+      <div class="flex items-center gap-1 px-1.5 border-r border-slate-700/70 shrink-0">
+        <button data-color="#f1f5f9" class="color-swatch w-5 h-5 rounded-full border-2 border-sky-400 scale-110 transition" style="background:#f1f5f9"></button>
+        <button data-color="#67e8f9" class="color-swatch w-5 h-5 rounded-full border-2 border-transparent hover:scale-110 transition" style="background:#67e8f9"></button>
+        <button data-color="#6ee7b7" class="color-swatch w-5 h-5 rounded-full border-2 border-transparent hover:scale-110 transition" style="background:#6ee7b7"></button>
+        <button data-color="#fcd34d" class="color-swatch w-5 h-5 rounded-full border-2 border-transparent hover:scale-110 transition" style="background:#fcd34d"></button>
+        <button data-color="#fda4af" class="color-swatch w-5 h-5 rounded-full border-2 border-transparent hover:scale-110 transition" style="background:#fda4af"></button>
+        <label title="Color libre" class="w-5 h-5 rounded-full border border-slate-400 flex items-center justify-center cursor-pointer bg-gradient-to-tr from-pink-500 via-amber-400 to-cyan-400">
+          <input id="customColorInput" type="color" value="#67e8f9" class="opacity-0 w-0 h-0" />
+        </label>
+        <div class="flex items-center gap-1 ml-1 bg-slate-800/80 px-1.5 py-1 rounded-lg">
+          <span id="strokeDot" class="w-2.5 h-2.5 rounded-full bg-slate-200 inline-block"></span>
+          <input id="strokeWidthInput" type="range" min="1" max="24" value="3.5" step="0.5" class="w-12 accent-sky-400 cursor-pointer" title="Grosor" />
+        </div>
+        <button id="palmRejectionBtn" title="Solo S Pen (rechazo de palma)" class="ml-1 px-2 h-9 rounded-xl flex items-center gap-1 text-[11px] font-semibold bg-emerald-600/90 text-white hover:bg-emerald-500 transition">
+          <i class="fa-solid fa-pen-nib"></i><span class="hidden sm:inline">S Pen</span>
+        </button>
+      </div>
+
+      <!-- 3. Voz + Enlace + Media/YouTube + PDF Papers -->
+      <div class="flex items-center gap-1 px-1.5 border-r border-slate-700/70 shrink-0">
+        <button id="globalMicBtn" title="Dictar nota por voz" class="px-2 h-9 rounded-xl flex items-center gap-1 text-[11px] font-semibold bg-slate-800 text-rose-300 hover:bg-slate-700 transition">
+          <i class="fa-solid fa-microphone"></i>
+        </button>
+        <select id="voiceLangSelect" title="Idioma de dictado y pronunciación" class="h-9 rounded-xl bg-slate-800/90 border border-slate-700 text-[11px] text-slate-200 px-1 focus:outline-none">
+          <option value="en-US">en-US</option>
+          <option value="en-GB">en-GB</option>
+          <option value="es-BO">es-BO</option>
+        </select>
+        <button id="openLinkModalBtn" title="Insertar Enlace URL clicable" class="w-9 h-9 rounded-xl flex items-center justify-center text-sky-400 hover:bg-slate-700/70"><i class="fa-solid fa-link text-sm"></i></button>
+        <button id="toggleMediaBtn" title="Galería (Imagen/Video/Audio) y YouTube" class="w-9 h-9 rounded-xl flex items-center justify-center text-indigo-400 hover:bg-slate-700/70"><i class="fa-solid fa-photo-film text-sm"></i></button>
+        <button id="importPdfBtn" title="Importar PDF / Paper científico para rayar y traducir" class="px-2 h-9 rounded-xl flex items-center gap-1 text-[11px] font-semibold bg-rose-950/60 border border-rose-700/40 text-rose-300 hover:bg-rose-900/60 transition">
+          <i class="fa-solid fa-file-pdf"></i><span class="hidden lg:inline">Paper PDF</span>
+        </button>
+        <button id="toggleLockPagesBtn" title="Bloquear / Desbloquear capa de fondo (PDFs)" class="w-9 h-9 rounded-xl flex items-center justify-center text-amber-300 hover:bg-slate-700/70">
+          <i id="lockPagesIcon" class="fa-solid fa-lock text-xs"></i>
+        </button>
+      </div>
+
+      <!-- 4. Suite de Aprendizaje de Inglés (NUEVO) -->
+      <div class="flex items-center gap-1 px-1.5 border-r border-slate-700/70 shrink-0">
+        <button id="openIpaBtn" title="Tabla de 44 Signos Fonéticos IPA con audio (Alt+I)" class="px-2.5 h-9 rounded-xl flex items-center gap-1 text-[11px] font-semibold bg-cyan-950/80 border border-cyan-600/50 text-cyan-200 hover:bg-cyan-900/70 transition">
+          <span>/ɪ/</span><span class="hidden md:inline">Fonética IPA</span>
+        </button>
+        <button id="openStructureBtn" title="Constructor de Estructura de Oraciones y Didáctica (Alt+S)" class="px-2.5 h-9 rounded-xl flex items-center gap-1 text-[11px] font-semibold bg-violet-950/80 border border-violet-600/50 text-violet-200 hover:bg-violet-900/70 transition">
+          <span>🧩</span><span class="hidden md:inline">Estructura</span>
+        </button>
+        <button id="openVocabBtn" title="Banco de Vocabulario, Chunks y Flashcards (Alt+V)" class="px-2.5 h-9 rounded-xl flex items-center gap-1 text-[11px] font-semibold bg-emerald-950/80 border border-emerald-600/50 text-emerald-200 hover:bg-emerald-900/70 transition">
+          <span>📚</span><span class="hidden md:inline">Vocabulario</span>
+        </button>
+        <button id="openExamBtn" title="Generador Automático de Exámenes con IA (Alt+X)" class="px-2.5 h-9 rounded-xl flex items-center gap-1 text-[11px] font-semibold bg-amber-950/80 border border-amber-600/50 text-amber-200 hover:bg-amber-900/70 transition">
+          <span>📝</span><span class="hidden md:inline">Exámenes</span>
+        </button>
+        <button id="toggleBgBtn" title="Fondo y Rejillas" class="w-9 h-9 rounded-xl flex items-center justify-center text-purple-400 hover:bg-slate-700/70"><i class="fa-solid fa-border-all text-sm"></i></button>
+      </div>
+
+      <!-- 5. Agente LinguaBot IA + Historial + Guardar/PDF -->
+      <div class="flex items-center gap-1 pl-1 shrink-0">
+        <button id="toggleAiDrawerBtn" title="Tutor IA: Traducción, Errores y Pronunciación (Alt+A)" class="px-2.5 h-9 rounded-xl flex items-center gap-1.5 text-[11px] font-semibold bg-gradient-to-r from-indigo-600 to-sky-600 text-white hover:brightness-110 transition shadow-md">
+          <span>🤖</span><span>IA Tutor</span>
+        </button>
+        <button id="undoBtn" title="Deshacer (Ctrl+Z)" class="w-8 h-9 rounded-xl flex items-center justify-center text-slate-300 hover:bg-slate-700/70 disabled:opacity-30"><i class="fa-solid fa-rotate-left text-xs"></i></button>
+        <button id="redoBtn" title="Rehacer (Ctrl+Y)" class="w-8 h-9 rounded-xl flex items-center justify-center text-slate-300 hover:bg-slate-700/70 disabled:opacity-30"><i class="fa-solid fa-rotate-right text-xs"></i></button>
+        <button id="saveJsonBtn" title="Exportar Cuaderno .json" class="w-8 h-9 rounded-xl flex items-center justify-center text-slate-300 hover:bg-slate-700/70"><i class="fa-solid fa-floppy-disk text-xs"></i></button>
+        <button id="loadJsonBtn" title="Importar .json" class="w-8 h-9 rounded-xl flex items-center justify-center text-slate-300 hover:bg-slate-700/70"><i class="fa-solid fa-folder-open text-xs"></i></button>
+        <button id="exportPdfBtn" title="Exportar PDF Completo" class="px-2 h-9 rounded-xl flex items-center gap-1 text-[11px] font-semibold bg-rose-600/90 text-white hover:bg-rose-500 transition"><i class="fa-solid fa-file-pdf"></i></button>
+        <button id="clearBoardBtn" title="Limpiar lienzo actual" class="w-8 h-9 rounded-xl flex items-center justify-center text-rose-400 hover:bg-rose-950/60"><i class="fa-solid fa-trash-can text-xs"></i></button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ==================== PANEL LATERAL IZQUIERDO: CUADERNOS, BACKLINKS Y TAGS ==================== -->
+  <aside id="notebookDrawer" class="fixed top-16 left-2 bottom-16 z-30 w-[88vw] max-w-[310px] glass-panel rounded-2xl flex flex-col overflow-hidden transition-transform duration-300 -translate-x-[115%] ui-overlay">
+    <div class="px-3.5 py-2.5 bg-slate-900/90 border-b border-slate-700/70 flex items-center justify-between shrink-0">
+      <div class="flex items-center gap-2">
+        <i class="fa-solid fa-book-journal-whills text-sky-400"></i>
+        <div>
+          <h2 class="text-xs font-bold text-white">Cuadernos de Inglés</h2>
+          <p id="userSyncLabel" class="text-[10px] text-emerald-300">Offline (IndexedDB)</p>
+        </div>
+      </div>
+      <button onclick="toggleNotebookDrawer(false)" class="w-7 h-7 rounded-lg hover:bg-slate-700 text-slate-400"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+
+    <div class="grid grid-cols-3 gap-1 p-2 border-b border-slate-800 text-[11px] font-semibold shrink-0">
+      <button data-nb-tab="tree" class="nb-tab-btn py-1.5 rounded-lg bg-sky-600 text-white">Cuadernos</button>
+      <button data-nb-tab="backlinks" class="nb-tab-btn py-1.5 rounded-lg bg-slate-800 text-slate-300">Backlinks</button>
+      <button data-nb-tab="tags" class="nb-tab-btn py-1.5 rounded-lg bg-slate-800 text-slate-300">#Tags</button>
+    </div>
+
+    <div id="nbTabTree" class="flex-1 overflow-y-auto thin-scroll p-2.5 space-y-2 text-xs">
+      <div class="flex gap-1.5">
+        <button id="addNotebookBtn" class="flex-1 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 font-semibold">+ Cuaderno</button>
+        <button id="addFolderBtn" class="flex-1 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 font-semibold">+ Tema</button>
+        <button id="addPageBtn" class="flex-1 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold">+ Lienzo</button>
+      </div>
+      <div id="notebookTreeContainer" class="space-y-2"></div>
+    </div>
+
+    <div id="nbTabBacklinks" class="hidden flex-1 overflow-y-auto thin-scroll p-3 space-y-2 text-xs">
+      <p class="text-[11px] text-slate-400">Notas que enlazan a esta página con <code>[[...]]</code>:</p>
+      <div id="backlinksList" class="space-y-1.5"></div>
+    </div>
+
+    <div id="nbTabTags" class="hidden flex-1 overflow-y-auto thin-scroll p-3 space-y-2 text-xs">
+      <input id="tagSearchInput" type="text" placeholder="Filtrar etiqueta (#grammar, #ipa)..." class="w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-xs text-white" />
+      <div id="tagsList" class="flex flex-wrap gap-1.5"></div>
+      <div id="tagMatchesList" class="space-y-1.5 pt-2 border-t border-slate-800"></div>
+    </div>
+
+    <div class="p-2.5 bg-slate-900/90 border-t border-slate-800 flex items-center gap-1.5 shrink-0">
+      <button id="googleAuthBtn" class="flex-1 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-100 flex items-center justify-center gap-1.5">
+        <i class="fa-brands fa-google text-amber-300"></i><span id="googleAuthText">Google</span>
+      </button>
+      <button onclick="openGraphModal()" class="px-2.5 py-1.5 rounded-xl bg-violet-600/80 hover:bg-violet-500 text-white text-xs font-semibold">🕸️</button>
+      <button onclick="saveWorkspaceToDrive()" title="Guardar en Drive" class="px-2 py-1.5 rounded-xl bg-emerald-700/80 hover:bg-emerald-600 text-white text-xs font-semibold">☁️↑</button>
+      <button onclick="loadWorkspaceFromDrive()" title="Cargar de Drive" class="px-2 py-1.5 rounded-xl bg-sky-700/80 hover:bg-sky-600 text-white text-xs font-semibold">☁️↓</button>
+    </div>
+  </aside>
+
+  <!-- ==================== BARRA FLOTANTE SELECCIONADOR (SAMSUNG NOTES) ==================== -->
+  <div id="selectionToolbar" class="fixed z-30 hidden glass-panel rounded-2xl px-2.5 py-1.5 items-center gap-1.5 flex-wrap max-w-[95vw] ui-overlay">
+    <span id="selectionCount" class="text-xs font-semibold text-sky-400 px-1">0 sel.</span>
+    <button id="selCaptureBtn" title="Capturar PNG" class="px-2.5 py-1.5 rounded-xl bg-emerald-600/90 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1"><i class="fa-solid fa-camera"></i><span>Capturar</span></button>
+    <button id="selAiTranslateBtn" title="Enviar selección/recorte de paper a la IA para traducir y explicar errores" class="px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-indigo-500 to-sky-500 text-white text-xs font-semibold hover:brightness-110 flex items-center gap-1"><i class="fa-solid fa-language"></i><span>IA Traducir / Analizar</span></button>
+    <button id="selDupBtn" title="Duplicar" class="px-2 py-1.5 rounded-xl hover:bg-slate-700/80 text-slate-200 text-xs"><i class="fa-regular fa-copy"></i></button>
+    <label title="Color" class="px-2 py-1.5 rounded-xl hover:bg-slate-700/80 text-slate-200 text-xs flex items-center cursor-pointer"><i class="fa-solid fa-palette"></i><input id="selColorInput" type="color" value="#67e8f9" class="opacity-0 w-0 h-0" /></label>
+    <button id="selLockBtn" title="Fijar en fondo / Soltar" class="px-2 py-1.5 rounded-xl hover:bg-slate-700/80 text-amber-300 text-xs"><i class="fa-solid fa-thumbtack"></i></button>
+    <button id="selDeleteBtn" title="Eliminar" class="px-2 py-1.5 rounded-xl hover:bg-rose-900/70 text-rose-400 text-xs"><i class="fa-solid fa-trash"></i></button>
+  </div>
+
+  <!-- ==================== PANEL LATERAL DERECHO: TUTOR IA "LINGUABOT" ==================== -->
+  <aside id="aiDrawer" class="fixed top-16 right-2 bottom-16 z-30 w-[92vw] max-w-[400px] glass-panel rounded-2xl flex flex-col overflow-hidden transition-transform duration-300 translate-x-[115%] ui-overlay">
+    <div class="px-3.5 py-2.5 bg-gradient-to-r from-indigo-950/90 to-slate-900 border-b border-slate-700/70 flex items-center justify-between shrink-0">
+      <div class="flex items-center gap-2">
+        <span class="text-lg">🤖</span>
+        <div>
+          <h2 class="text-sm font-bold text-white leading-tight">LinguaBot — Tutor IA de Inglés</h2>
+          <p id="aiStatus" class="text-[10px] text-sky-300">Traducción • Corrección • Morfología • IPA</p>
+        </div>
+      </div>
+      <div class="flex items-center gap-1">
+        <button id="aiTtsBtn" title="Activar/Desactivar lectura en voz alta (en-US)" class="w-7 h-7 rounded-lg bg-slate-800 text-slate-300 hover:bg-slate-700 text-xs"><i class="fa-solid fa-volume-xmark"></i></button>
+        <button onclick="toggleAiDrawer(false)" class="w-7 h-7 rounded-lg hover:bg-slate-700/80 text-slate-400 flex items-center justify-center"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+    </div>
+
+    <!-- Botones rápidos didácticos -->
+    <div class="px-3 py-2 bg-slate-900/80 border-b border-slate-800 flex items-center gap-1.5 overflow-x-auto thin-scroll shrink-0">
+      <label class="flex items-center gap-1 px-2 py-1.5 rounded-lg bg-slate-800/80 text-[10px] text-slate-300 shrink-0 cursor-pointer">
+        <input id="autoVisionChk" type="checkbox" class="accent-sky-400" /> Auto-ver lienzo
+      </label>
+      <button id="aiVisionBtn" class="px-2.5 py-1.5 rounded-lg bg-sky-600/25 border border-sky-500/40 text-sky-200 hover:bg-sky-600/40 text-[11px] font-semibold shrink-0">📸 Revisar lienzo</button>
+      <button data-ai-quick="Traduce al español natural y extrae 5 chunks útiles con su IPA: " class="ai-quick-btn px-2 py-1.5 rounded-lg bg-emerald-900/60 hover:bg-emerald-800 text-emerald-200 text-[11px] shrink-0">Traducir + IPA</button>
+      <button data-ai-quick="Corrige los errores gramaticales o de orden natural en esta oración, explica el porqué (sin traducir literal del español) y da la versión nativa: " class="ai-quick-btn px-2 py-1.5 rounded-lg bg-rose-900/60 hover:bg-rose-800 text-rose-200 text-[11px] shrink-0">Corregir errores</button>
+      <button data-ai-quick="Analiza la estructura sintáctica (Sujeto/Auxiliar/Verbo/Objeto) y morfología (-ed, -ing, -s) de: " class="ai-quick-btn px-2 py-1.5 rounded-lg bg-violet-900/60 hover:bg-violet-800 text-violet-200 text-[11px] shrink-0">Estructura</button>
+    </div>
+
+    <div id="aiChatMessages" class="flex-1 overflow-y-auto thin-scroll p-3 space-y-3 text-xs">
+      <div class="p-3 rounded-xl bg-slate-800/80 border border-slate-700/60 text-slate-200 leading-relaxed">
+        ¡Hola! Soy <b>LinguaBot</b>. Pega un párrafo de un <i>paper</i> en inglés, una frase de una canción o una oración escrita por ti y te ayudaré con:
+        <ul class="list-disc pl-4 mt-1 text-slate-300 space-y-0.5">
+          <li><b>Traducción contextual</b> (sin literalismos).</li>
+          <li><b>Corrección de errores</b> y comparación con inglés nativo.</li>
+          <li><b>Transcripción fonética IPA</b> y estructura gramatical.</li>
+        </ul>
+        <div class="mt-1.5 text-[10px] text-amber-300">Configura tu Gemini API Key en ⚙️ para activar la IA y los exámenes automáticos.</div>
+      </div>
+    </div>
+
+    <div class="p-2.5 bg-slate-900/90 border-t border-slate-800 flex items-end gap-1.5 shrink-0">
+      <button id="aiMicBtn" title="Dictar en inglés o español" class="w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 text-rose-300 flex items-center justify-center shrink-0"><i class="fa-solid fa-microphone text-xs"></i></button>
+      <textarea id="aiChatInput" rows="1" placeholder="Escribe o pega texto en inglés..." class="flex-1 rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-400 resize-none max-h-24"></textarea>
+      <button id="aiSendBtn" class="w-9 h-9 rounded-xl bg-sky-600 hover:bg-sky-500 text-white flex items-center justify-center shrink-0"><i class="fa-solid fa-paper-plane text-xs"></i></button>
+    </div>
+  </aside>
+
+  <!-- ==================== MENÚ FLOTANTE COMANDOS `/` Y `[[` ==================== -->
+  <div id="slashMenu" class="fixed z-50 hidden w-64 glass-panel rounded-xl p-1.5 shadow-2xl text-xs max-h-64 overflow-y-auto thin-scroll ui-overlay"></div>
+
+  <!-- ==================== MODAL: TABLA DE 44 SIGNOS FONÉTICOS IPA (NUEVO) ==================== -->
+  <div id="ipaModal" class="fixed inset-0 z-40 hidden items-center justify-center bg-black/75 backdrop-blur-sm p-2 sm:p-4 ui-overlay">
+    <div class="platinum-panel rounded-2xl w-full max-w-5xl h-[92vh] flex flex-col overflow-hidden">
+      <div class="px-4 py-3 border-b border-slate-700/70 flex items-center justify-between gap-2 flex-wrap shrink-0">
+        <div class="flex items-center gap-2">
+          <span class="px-2 py-0.5 rounded-lg bg-cyan-600/30 border border-cyan-500/50 text-cyan-200 font-mono font-bold">/IPA/</span>
+          <div>
+            <h2 class="text-sm sm:text-base font-bold text-white">Tabla Interactiva de los 44 Fonemas del Inglés</h2>
+            <p class="text-[11px] text-slate-400">Haz clic en cualquier símbolo para escuchar el ejemplo en voz alta y ver cómo articularlo.</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-2">
+          <select id="ipaAccentSelect" class="rounded-xl bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-200">
+            <option value="en-US">🇺🇸 American (en-US)</option>
+            <option value="en-GB">🇬🇧 British (en-GB)</option>
+          </select>
+          <button id="ipaPasteChartBtn" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold">📌 Pegar resumen IPA</button>
+          <button onclick="closeModal('ipaModal')" class="w-8 h-8 rounded-lg hover:bg-slate-700 text-slate-300"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+      </div>
+
+      <!-- Detalle seleccionado -->
+      <div id="ipaDetailBanner" class="px-4 py-2.5 bg-slate-900/90 border-b border-slate-800 flex items-center justify-between gap-3 flex-wrap shrink-0">
+        <div class="flex items-center gap-3">
+          <div id="ipaBigSym" class="w-12 h-12 rounded-xl bg-cyan-950/90 border border-cyan-500/50 flex items-center justify-center text-2xl font-mono font-bold text-cyan-300">/iː/</div>
+          <div>
+            <div class="text-sm font-bold text-white" id="ipaDetailTitle">Vocal larga — "sheep" /ʃiːp/</div>
+            <div class="text-xs text-slate-300" id="ipaDetailTip">Estira los labios como una sonrisa y mantén el sonido largo.</div>
+          </div>
+        </div>
+        <div class="flex gap-2">
+          <button id="ipaSpeakWordBtn" class="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold flex items-center gap-1.5"><i class="fa-solid fa-volume-high"></i> Escuchar</button>
+          <button id="ipaPasteOneBtn" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-emerald-300 text-xs font-semibold">📌 Pegar tarjeta</button>
+        </div>
+      </div>
+
+      <div class="flex-1 overflow-y-auto thin-scroll p-4 space-y-5">
+        <div>
+          <h3 class="text-xs font-bold uppercase tracking-wider text-sky-300 mb-2">1. Vocales Cortas (Short Vowels)</h3>
+          <div id="ipaShortVowels" class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-7 gap-2"></div>
+        </div>
+        <div>
+          <h3 class="text-xs font-bold uppercase tracking-wider text-cyan-300 mb-2">2. Vocales Largas (Long Vowels)</h3>
+          <div id="ipaLongVowels" class="grid grid-cols-3 sm:grid-cols-5 gap-2"></div>
+        </div>
+        <div>
+          <h3 class="text-xs font-bold uppercase tracking-wider text-violet-300 mb-2">3. Diptongos (Diphthongs)</h3>
+          <div id="ipaDiphthongs" class="grid grid-cols-4 sm:grid-cols-8 gap-2"></div>
+        </div>
+        <div>
+          <h3 class="text-xs font-bold uppercase tracking-wider text-amber-300 mb-2">4. Consonantes (Consonants — Sordas vs. Sonoras)</h3>
+          <div id="ipaConsonants" class="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 gap-2"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: ESTRUCTURA DE ORACIONES & DIDÁCTICAS (NUEVO) ==================== -->
+  <div id="structureModal" class="fixed inset-0 z-40 hidden items-center justify-center bg-black/75 backdrop-blur-sm p-2 sm:p-4 ui-overlay">
+    <div class="platinum-panel rounded-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden">
+      <div class="px-4 py-3 border-b border-slate-700/70 flex items-center justify-between shrink-0">
+        <div class="flex items-center gap-2">
+          <span class="text-xl">🧩</span>
+          <div>
+            <h2 class="text-sm sm:text-base font-bold text-white">Estructura de Oraciones y Didáctica Visual</h2>
+            <p class="text-[11px] text-slate-400">Construye oraciones sin traducir literalmente desde el español. Inserta bloques de color directo en tu pizarra.</p>
+          </div>
+        </div>
+        <button onclick="closeModal('structureModal')" class="w-8 h-8 rounded-lg hover:bg-slate-700 text-slate-300"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+
+      <div class="flex-1 overflow-y-auto thin-scroll p-4 space-y-4 text-xs">
+        <!-- Constructor visual -->
+        <div class="p-3.5 rounded-2xl bg-slate-900/90 border border-slate-700 space-y-3">
+          <div class="flex items-center justify-between flex-wrap gap-2">
+            <span class="font-bold text-violet-300">Constructor por Bloques (SVO):</span>
+            <div class="flex gap-1.5">
+              <button data-st-preset="present" class="st-preset-btn px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200">Present Simple</button>
+              <button data-st-preset="question" class="st-preset-btn px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200">Question (Do/Does)</button>
+              <button data-st-preset="passive" class="st-preset-btn px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200">Passive (Future)</button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-5 gap-2">
+            <div>
+              <label class="text-[10px] font-bold text-sky-400 block mb-1">SUJETO (S)</label>
+              <input id="stSubj" type="text" value="She" class="w-full rounded-xl bg-sky-950/60 border border-sky-500/50 px-2.5 py-2 text-white font-semibold" />
+            </div>
+            <div>
+              <label class="text-[10px] font-bold text-amber-400 block mb-1">AUXILIAR (Aux)</label>
+              <input id="stAux" type="text" value="will" placeholder="(opcional)" class="w-full rounded-xl bg-amber-950/60 border border-amber-500/50 px-2.5 py-2 text-white font-semibold" />
+            </div>
+            <div>
+              <label class="text-[10px] font-bold text-emerald-400 block mb-1">VERBO (V)</label>
+              <input id="stVerb" type="text" value="be loved" class="w-full rounded-xl bg-emerald-950/60 border border-emerald-500/50 px-2.5 py-2 text-white font-semibold" />
+            </div>
+            <div>
+              <label class="text-[10px] font-bold text-rose-400 block mb-1">OBJETO (O)</label>
+              <input id="stObj" type="text" value="for who she is" class="w-full rounded-xl bg-rose-950/60 border border-rose-500/50 px-2.5 py-2 text-white font-semibold" />
+            </div>
+            <div>
+              <label class="text-[10px] font-bold text-violet-400 block mb-1">EXTRA / TIEMPO</label>
+              <input id="stExtra" type="text" value="every day" class="w-full rounded-xl bg-violet-950/60 border border-violet-500/50 px-2.5 py-2 text-white font-semibold" />
+            </div>
+          </div>
+
+          <div class="flex items-center justify-between gap-2 flex-wrap pt-2 border-t border-slate-800">
+            <div id="stPreview" class="text-sm font-semibold text-white"></div>
+            <div class="flex gap-2">
+              <button id="stSpeakBtn" class="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-semibold"><i class="fa-solid fa-volume-high mr-1"></i>Escuchar</button>
+              <button id="stPasteBtn" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">📌 Pegar en Lienzo</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Guías didácticas rápidas -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div class="p-3 rounded-xl bg-slate-900/70 border border-slate-700/70 space-y-1.5">
+            <h3 class="font-bold text-amber-300">⚠️ Evita el "Efecto Traducción Literal"</h3>
+            <p class="text-slate-300">En inglés <b>el sujeto es obligatorio</b> (salvo en imperativos). No digas <i>"Is raining"</i>, di <b>"It is raining"</b>.</p>
+            <p class="text-slate-300">Con verbos como <i>mind, enjoy, avoid, finish</i> usa siempre <b>-ing</b>: <i>"I don't mind spending..."</i></p>
+            <button onclick="pasteDidacticNote('## ⚠️ Errores comunes (ES → EN)\n- Sujeto obligatorio: **It** is important.\n- Adjetivo **antes** del sustantivo: *broken smile*.\n- Verbo + **-ing**: *I don\\'t mind waiting*.')" class="mt-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-200 text-[11px] font-semibold">📌 Pegar nota en lienzo</button>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-900/70 border border-slate-700/70 space-y-1.5">
+            <h3 class="font-bold text-cyan-300">🟢 Formas Verbales (Símbolos visuales)</h3>
+            <p class="text-slate-300"><span class="text-sky-300 font-bold">■ Base / Presente:</span> <i>break, go, drive, love</i></p>
+            <p class="text-slate-300"><span class="text-amber-300 font-bold">▲ Pasado simple:</span> <i>broke, went, drove, loved</i></p>
+            <p class="text-slate-300"><span class="text-emerald-300 font-bold">● Participio:</span> <i>broken, gone, driven, loved</i></p>
+            <button onclick="pasteDidacticNote('## 🟢 Formas Verbales\n- **■ Base:** break / love\n- **▲ Pasado:** broke / loved\n- **● Participio:** broken / loved')" class="mt-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-200 text-[11px] font-semibold">📌 Pegar nota en lienzo</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: BANCO DE VOCABULARIO & FLASHCARDS (NUEVO) ==================== -->
+  <div id="vocabModal" class="fixed inset-0 z-40 hidden items-center justify-center bg-black/75 backdrop-blur-sm p-2 sm:p-4 ui-overlay">
+    <div class="platinum-panel rounded-2xl w-full max-w-4xl h-[88vh] flex flex-col overflow-hidden">
+      <div class="px-4 py-3 border-b border-slate-700/70 flex items-center justify-between gap-2 shrink-0">
+        <div class="flex items-center gap-2">
+          <span class="text-xl">📚</span>
+          <div>
+            <h2 class="text-sm sm:text-base font-bold text-white">Vocabulario, Chunks & Flashcards</h2>
+            <p class="text-[11px] text-slate-400">Guarda palabras de alta frecuencia, frases y términos de tus papers.</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="vocabTabList" class="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold">Lista</button>
+          <button id="vocabTabFlash" class="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 text-xs font-semibold">Flashcards</button>
+          <button onclick="closeModal('vocabModal')" class="w-8 h-8 rounded-lg hover:bg-slate-700 text-slate-300"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+      </div>
+
+      <!-- Vista Lista -->
+      <div id="vocabListView" class="flex-1 flex flex-col min-h-0 p-4 gap-3 text-xs">
+        <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
+          <input id="vWord" type="text" placeholder="Palabra o chunk (ej. wind up)" class="sm:col-span-3 rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-white" />
+          <input id="vIpa" type="text" placeholder="IPA (ej. /waɪnd ʌp/)" class="sm:col-span-2 rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-cyan-300 font-mono" />
+          <input id="vMeaning" type="text" placeholder="Significado" class="sm:col-span-3 rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-white" />
+          <input id="vExample" type="text" placeholder="Oración de ejemplo" class="sm:col-span-3 rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-white" />
+          <button id="vAddBtn" class="sm:col-span-1 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2">+</button>
+        </div>
+        <div class="flex-1 overflow-y-auto thin-scroll border border-slate-800 rounded-xl bg-slate-950/60">
+          <table class="w-full text-left">
+            <thead class="bg-slate-800/90 text-slate-300 sticky top-0 text-[11px]">
+              <tr><th class="p-2.5">Expresión</th><th class="p-2.5">IPA</th><th class="p-2.5">Significado</th><th class="p-2.5">Ejemplo</th><th class="p-2.5 text-right">Acciones</th></tr>
+            </thead>
+            <tbody id="vocabTableBody" class="divide-y divide-slate-800/80"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Vista Flashcards -->
+      <div id="vocabFlashView" class="hidden flex-1 flex-col items-center justify-center p-6 gap-4">
+        <div id="flashCardBox" class="w-full max-w-md min-h-[240px] rounded-2xl bg-slate-900 border-2 border-emerald-500/40 shadow-2xl p-6 flex flex-col items-center justify-center text-center cursor-pointer transition hover:border-emerald-400">
+          <div id="flashFront" class="space-y-2">
+            <div id="flashWord" class="text-3xl font-bold text-white">wind up</div>
+            <div id="flashIpa" class="text-sm font-mono text-cyan-300">/waɪnd ʌp/</div>
+            <div class="text-xs text-slate-400 pt-4">Toca la tarjeta para ver el significado</div>
+          </div>
+          <div id="flashBack" class="hidden space-y-2">
+            <div id="flashMeaning" class="text-xl font-bold text-emerald-300">terminar en un lugar / situación</div>
+            <div id="flashExample" class="text-sm text-slate-200 italic">"I wound up at your door."</div>
+          </div>
+        </div>
+        <div class="flex items-center gap-3 text-xs">
+          <button id="flashPrevBtn" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold">← Anterior</button>
+          <button id="flashSpeakBtn" class="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-semibold"><i class="fa-solid fa-volume-high mr-1"></i>Audio</button>
+          <button id="flashNextBtn" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold">Siguiente →</button>
+        </div>
+        <div id="flashCounter" class="text-[11px] text-slate-400 font-mono">1 / 1</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: GENERADOR AUTOMÁTICO DE EXÁMENES (NUEVO) ==================== -->
+  <div id="examModal" class="fixed inset-0 z-40 hidden items-center justify-center bg-black/75 backdrop-blur-sm p-2 sm:p-4 ui-overlay">
+    <div class="platinum-panel rounded-2xl w-full max-w-4xl h-[90vh] flex flex-col overflow-hidden">
+      <div class="px-4 py-3 border-b border-slate-700/70 flex items-center justify-between shrink-0">
+        <div class="flex items-center gap-2">
+          <span class="text-xl">📝</span>
+          <div>
+            <h2 class="text-sm sm:text-base font-bold text-white">Generador Automático de Exámenes (IA)</h2>
+            <p class="text-[11px] text-slate-400">Genera evaluaciones basadas en tu vocabulario, notas del lienzo o un tema específico.</p>
+          </div>
+        </div>
+        <button onclick="closeModal('examModal')" class="w-8 h-8 rounded-lg hover:bg-slate-700 text-slate-300"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+
+      <div class="p-4 border-b border-slate-800 bg-slate-900/70 flex flex-wrap gap-2 items-center text-xs shrink-0">
+        <input id="examTopicInput" type="text" placeholder="Tema (ej. Passive voice, Phrasal verbs, Academic papers...)" class="flex-1 min-w-[200px] rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-white" />
+        <select id="examSourceSelect" class="rounded-xl bg-slate-950 border border-slate-700 px-2.5 py-2 text-slate-200">
+          <option value="topic">Solo el tema indicado</option>
+          <option value="vocab">Usar mi banco de Vocabulario</option>
+          <option value="board">Usar notas de mi Lienzo actual</option>
+        </select>
+        <select id="examLevelSelect" class="rounded-xl bg-slate-950 border border-slate-700 px-2.5 py-2 text-slate-200">
+          <option value="A2-B1">A2–B1 (Intermedio bajo)</option>
+          <option value="B1-B2" selected>B1–B2 (Intermedio alto)</option>
+          <option value="C1">C1 (Avanzado / Papers)</option>
+        </select>
+        <select id="examCountSelect" class="rounded-xl bg-slate-950 border border-slate-700 px-2.5 py-2 text-slate-200">
+          <option value="5">5 preguntas</option>
+          <option value="8">8 preguntas</option>
+          <option value="10">10 preguntas</option>
+        </select>
+        <button id="generateExamBtn" class="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold flex items-center gap-1.5">
+          <i class="fa-solid fa-wand-magic-sparkles"></i> Generar
+        </button>
+      </div>
+
+      <div id="examContentArea" class="flex-1 overflow-y-auto thin-scroll p-4 space-y-4 text-xs">
+        <div class="p-6 text-center text-slate-400">
+          Elige un tema (o usa tu Vocabulario / Lienzo) y pulsa <b>Generar</b> para crear un examen interactivo con autocorrección y explicación en español.
+        </div>
+      </div>
+
+      <div id="examFooter" class="hidden px-4 py-3 border-t border-slate-800 bg-slate-900/90 flex items-center justify-between shrink-0 text-xs">
+        <div id="examScoreLabel" class="font-bold text-emerald-300"></div>
+        <div class="flex gap-2">
+          <button id="examPasteBoardBtn" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold">📌 Pegar resultado en lienzo</button>
+          <button id="examGradeBtn" class="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold">Calificar Examen</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: VISTA DE GRAFO (OBSIDIAN) ==================== -->
+  <div id="graphModal" class="fixed inset-0 z-40 hidden items-center justify-center bg-black/80 backdrop-blur-sm p-3 ui-overlay">
+    <div class="platinum-panel rounded-2xl w-full max-w-5xl h-[85vh] flex flex-col overflow-hidden">
+      <div class="px-4 py-3 border-b border-slate-700/70 flex items-center justify-between shrink-0">
+        <div class="flex items-center gap-2">
+          <i class="fa-solid fa-diagram-project text-violet-400"></i>
+          <div>
+            <h2 class="text-sm font-bold text-white">Vista de Grafo de Conocimiento</h2>
+            <p class="text-[11px] text-slate-400">Haz clic en cualquier nodo para saltar a ese lienzo.</p>
+          </div>
+        </div>
+        <button onclick="closeModal('graphModal')" class="w-8 h-8 rounded-lg hover:bg-slate-700 text-slate-300"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div class="flex-1 relative bg-[#0c0e13]">
+        <canvas id="graphCanvas" class="w-full h-full block cursor-pointer"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: CONFIGURACIÓN ==================== -->
+  <div id="settingsModal" class="fixed inset-0 z-40 hidden items-center justify-center bg-black/75 backdrop-blur-sm p-4 ui-overlay">
+    <div class="platinum-panel rounded-2xl max-w-lg w-full p-5 max-h-[90vh] overflow-y-auto thin-scroll">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-base font-bold text-white"><i class="fa-solid fa-gear text-sky-400 mr-2"></i>Configuración IA & Nube</h3>
+        <button onclick="closeModal('settingsModal')" class="w-7 h-7 rounded-lg hover:bg-slate-700 text-slate-400"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div class="space-y-3 text-xs">
+        <div class="p-3 rounded-xl bg-slate-900/90 border border-slate-700/80 space-y-2">
+          <label class="font-bold text-sky-300 block">1. Gemini API Key (LinguaBot, Traducción y Exámenes)</label>
+          <input id="cfgGeminiKey" type="password" placeholder="AIzaSy..." class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white font-mono" />
+          <div class="flex items-center gap-2">
+            <span class="text-slate-400">Modelo:</span>
+            <select id="cfgGeminiModel" class="flex-1 rounded-lg bg-slate-950 border border-slate-700 px-2 py-1.5 text-xs text-slate-200">
+              <option value="gemini-2.5-flash">gemini-2.5-flash (Recomendado)</option>
+              <option value="gemini-flash-latest">gemini-flash-latest</option>
+              <option value="gemini-pro-latest">gemini-pro-latest</option>
+            </select>
+          </div>
+          <p class="text-[10px] text-slate-400">Se guarda localmente en tu navegador (localStorage).</p>
+        </div>
+        <div class="p-3 rounded-xl bg-slate-900/90 border border-slate-700/80 space-y-2">
+          <label class="font-bold text-emerald-300 block">2. Firebase JSON (opcional — Google Auth & Sync)</label>
+          <textarea id="cfgFirebaseJson" rows="4" placeholder='{"apiKey":"...","authDomain":"...","projectId":"...","appId":"..."}' class="w-full rounded-lg bg-slate-950 border border-slate-700 p-2.5 text-[11px] text-emerald-200 font-mono"></textarea>
+        </div>
+        <div class="flex justify-end gap-2 pt-1">
+          <button onclick="closeModal('settingsModal')" class="px-3.5 py-2 rounded-xl bg-slate-800 text-slate-300">Cancelar</button>
+          <button id="saveSettingsBtn" class="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-semibold">Guardar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: SALA Y MODO ESPEJO ==================== -->
+  <div id="shareModal" class="fixed inset-0 z-40 hidden items-center justify-center bg-black/75 backdrop-blur-sm p-4 ui-overlay">
+    <div class="platinum-panel rounded-2xl max-w-md w-full p-5 space-y-4 text-xs">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-bold text-white"><i class="fa-solid fa-tower-broadcast text-emerald-400 mr-2"></i>Modo Espejo PC ↔ Tab S6</h3>
+        <button onclick="closeModal('shareModal')" class="w-7 h-7 rounded-lg hover:bg-slate-700 text-slate-400"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div class="p-3 rounded-xl bg-sky-950/40 border border-sky-700/50 space-y-2">
+        <label class="flex items-center gap-2 cursor-pointer"><input id="mirrorPresenterChk" type="checkbox" class="accent-sky-400" /><span>Transmitir mi cámara (Presentador)</span></label>
+        <label class="flex items-center gap-2 cursor-pointer"><input id="mirrorFollowChk" type="checkbox" class="accent-emerald-400" /><span>Seguir cámara del presentador</span></label>
+      </div>
+      <div class="p-3 rounded-xl bg-slate-900/90 border border-slate-700 space-y-2">
+        <button id="createRoomBtn" class="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">Generar Código de Sala</button>
+        <div id="activeRoomBox" class="hidden p-2 rounded-lg bg-slate-950 border border-emerald-600/50 flex items-center justify-between">
+          <span class="font-mono text-sm font-bold text-emerald-300" id="activeRoomCode">ENG-0000</span>
+          <button id="leaveRoomBtn" class="px-2 py-1 rounded bg-rose-900/70 text-rose-200">Salir</button>
+        </div>
+        <div class="flex gap-2">
+          <input id="joinRoomInput" type="text" placeholder="ENG-XXXX" class="flex-1 rounded-lg bg-slate-950 border border-slate-700 px-3 py-1.5 font-mono uppercase text-white" />
+          <button id="joinRoomBtn" class="px-3.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold">Unirse</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== PANELES: MEDIA, FONDO ==================== -->
+  <div id="mediaPanel" class="fixed top-16 left-1/2 -translate-x-1/2 z-30 hidden w-[92vw] max-w-sm glass-panel rounded-2xl p-4 ui-overlay">
+    <div class="flex items-center justify-between mb-3">
+      <h2 class="text-sm font-bold text-white"><i class="fa-solid fa-photo-film text-sky-400 mr-1.5"></i>Galería y YouTube</h2>
+      <button onclick="togglePanel('mediaPanel')" class="w-7 h-7 rounded-lg hover:bg-slate-700 text-slate-400"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div class="grid grid-cols-3 gap-2 mb-3">
+      <button onclick="document.getElementById('imageFileInput').click()" class="p-3 rounded-xl bg-slate-800 hover:bg-slate-700 flex flex-col items-center gap-1 text-xs text-slate-200"><i class="fa-regular fa-image text-xl text-sky-400"></i>Imágenes</button>
+      <button onclick="document.getElementById('videoFileInput').click()" class="p-3 rounded-xl bg-slate-800 hover:bg-slate-700 flex flex-col items-center gap-1 text-xs text-slate-200"><i class="fa-solid fa-video text-xl text-rose-400"></i>Video</button>
+      <button onclick="document.getElementById('audioFileInput').click()" class="p-3 rounded-xl bg-slate-800 hover:bg-slate-700 flex flex-col items-center gap-1 text-xs text-slate-200"><i class="fa-solid fa-music text-xl text-emerald-400"></i>Audio</button>
+    </div>
+    <button id="openYoutubeModalBtn" class="w-full py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-semibold flex items-center justify-center gap-2"><i class="fa-brands fa-youtube text-base"></i>Añadir Video de YouTube</button>
+    <input id="imageFileInput" type="file" accept="image/*" multiple class="hidden" />
+    <input id="videoFileInput" type="file" accept="video/*" class="hidden" />
+    <input id="audioFileInput" type="file" accept="audio/*" class="hidden" />
+    <input id="pdfFileInput" type="file" accept="application/pdf" class="hidden" />
+    <input id="jsonFileInput" type="file" accept="application/json,.json" class="hidden" />
+  </div>
+
+  <div id="bgPanel" class="fixed top-16 right-3 z-30 hidden w-72 glass-panel rounded-2xl p-4 ui-overlay">
+    <div class="flex items-center justify-between mb-3">
+      <span class="text-sm font-bold text-white">Fondo y Rejilla</span>
+      <button onclick="togglePanel('bgPanel')" class="w-7 h-7 rounded-lg hover:bg-slate-700 text-slate-400"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div class="grid grid-cols-3 gap-2 mb-3">
+      <button data-bg-color="#121418" class="bg-color-btn p-2 rounded-xl border-2 border-sky-400 text-xs text-white" style="background:#121418">Carbón</button>
+      <button data-bg-color="#000000" class="bg-color-btn p-2 rounded-xl border-2 border-slate-700 text-xs text-white" style="background:#000000">Negro</button>
+      <button data-bg-color="#f8fafc" class="bg-color-btn p-2 rounded-xl border-2 border-slate-700 text-xs text-slate-900" style="background:#f8fafc">Blanco</button>
+    </div>
+    <div class="grid grid-cols-2 gap-2 text-xs">
+      <button data-bg-pattern="none" class="bg-pattern-btn py-2 rounded-xl bg-slate-800 text-slate-200">Liso</button>
+      <button data-bg-pattern="grid" class="bg-pattern-btn py-2 rounded-xl bg-slate-800 text-slate-200">Cuadrícula</button>
+      <button data-bg-pattern="dots" class="bg-pattern-btn py-2 rounded-xl bg-slate-800 text-slate-200 border border-sky-400">Puntos</button>
+      <button data-bg-pattern="ruled" class="bg-pattern-btn py-2 rounded-xl bg-slate-800 text-emerald-300">Renglones</button>
+    </div>
+  </div>
+
+  <!-- ==================== MODALES: ENLACE, YOUTUBE, PDF IMPORT/EXPORT, CAPTURA ==================== -->
+  <div id="linkModal" class="fixed inset-0 z-40 hidden items-center justify-center bg-black/65 backdrop-blur-sm p-4 ui-overlay">
+    <div class="glass-panel rounded-2xl max-w-md w-full p-5">
+      <h3 class="text-base font-bold text-white mb-3"><i class="fa-solid fa-link text-sky-400 mr-2"></i>Añadir Enlace Web</h3>
+      <input id="linkTitleInput" type="text" placeholder="Título (ej. Cambridge Dictionary...)" class="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-white mb-2" />
+      <input id="linkUrlInput" type="url" placeholder="https://..." class="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-white mb-3" />
+      <div class="flex justify-end gap-2">
+        <button onclick="closeModal('linkModal')" class="px-3.5 py-2 rounded-xl bg-slate-800 text-xs text-slate-300">Cancelar</button>
+        <button id="confirmLinkBtn" class="px-4 py-2 rounded-xl bg-sky-600 text-xs font-semibold text-white">Insertar</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="youtubeModal" class="fixed inset-0 z-40 hidden items-center justify-center bg-black/65 backdrop-blur-sm p-4 ui-overlay">
+    <div class="glass-panel rounded-2xl max-w-md w-full p-5">
+      <h3 class="text-base font-bold text-white mb-2"><i class="fa-brands fa-youtube text-red-500 mr-2"></i>Añadir Video de YouTube</h3>
+      <p class="text-xs text-slate-300 mb-3">Incluye modo anti-Error 153 con ventana emergente y miniatura exportable.</p>
+      <input id="youtubeUrlInput" type="text" placeholder="https://www.youtube.com/watch?v=..." class="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2.5 text-sm text-white mb-2" />
+      <p id="youtubeErrorMsg" class="text-xs text-rose-400 hidden mb-2"></p>
+      <div class="flex justify-end gap-2">
+        <button onclick="closeModal('youtubeModal')" class="px-3.5 py-2 rounded-xl bg-slate-800 text-xs text-slate-300">Cancelar</button>
+        <button id="confirmYoutubeBtn" class="px-4 py-2 rounded-xl bg-red-600 text-xs font-semibold text-white">Insertar</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="pdfImportModal" class="fixed inset-0 z-40 hidden items-center justify-center bg-black/65 backdrop-blur-sm p-4 ui-overlay">
+    <div class="glass-panel rounded-2xl max-w-md w-full p-5">
+      <h3 class="text-base font-bold text-white mb-2"><i class="fa-solid fa-file-pdf text-rose-400 mr-2"></i>Importar PDF / Paper</h3>
+      <p id="pdfImportInfo" class="text-xs text-sky-300 font-semibold mb-3"></p>
+      <input id="pdfPageRange" type="text" placeholder="Rango (ej. 1-5)" class="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-white mb-3" />
+      <div class="grid grid-cols-2 gap-2 text-xs mb-3">
+        <label class="flex items-center gap-2 p-2 rounded-xl bg-slate-800 cursor-pointer"><input type="radio" name="pdfLayout" value="vertical" checked class="accent-sky-400" />Vertical</label>
+        <label class="flex items-center gap-2 p-2 rounded-xl bg-slate-800 cursor-pointer"><input type="radio" name="pdfLayout" value="horizontal" class="accent-sky-400" />Horizontal</label>
+      </div>
+      <label class="flex items-center gap-2 p-2 rounded-xl bg-emerald-950/50 border border-emerald-700/40 text-xs text-emerald-200 mb-3 cursor-pointer">
+        <input id="pdfLockCheckbox" type="checkbox" checked class="accent-emerald-400" />Bloquear en capa de fondo para subrayar con S Pen
+      </label>
+      <div id="pdfImportProgress" class="hidden mb-3">
+        <div class="w-full bg-slate-800 rounded-full h-2 overflow-hidden"><div id="pdfProgressBar" class="bg-sky-500 h-2" style="width:0%"></div></div>
+      </div>
+      <div class="flex justify-end gap-2">
+        <button onclick="closeModal('pdfImportModal')" class="px-3.5 py-2 rounded-xl bg-slate-800 text-xs text-slate-300">Cancelar</button>
+        <button id="confirmPdfImportBtn" class="px-4 py-2 rounded-xl bg-sky-600 text-xs font-semibold text-white">Insertar</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="pdfExportModal" class="fixed inset-0 z-40 hidden items-center justify-center bg-black/65 backdrop-blur-sm p-4 ui-overlay">
+    <div class="glass-panel rounded-2xl max-w-sm w-full p-5">
+      <h3 class="text-base font-bold text-white mb-2"><i class="fa-solid fa-file-pdf text-rose-400 mr-2"></i>Exportar Pizarra a PDF</h3>
+      <div class="space-y-2 mb-4 text-xs">
+        <label class="flex items-center gap-2 p-2.5 rounded-xl bg-slate-800 cursor-pointer"><input type="radio" name="pdfBgMode" value="current" checked class="accent-sky-400" />Mantener fondo actual</label>
+        <label class="flex items-center gap-2 p-2.5 rounded-xl bg-slate-800 cursor-pointer"><input type="radio" name="pdfBgMode" value="white" class="accent-sky-400" />Fondo blanco (imprimir)</label>
+      </div>
+      <div class="flex justify-end gap-2">
+        <button onclick="closeModal('pdfExportModal')" class="px-3.5 py-2 rounded-xl bg-slate-800 text-xs text-slate-300">Cancelar</button>
+        <button id="confirmPdfExportBtn" class="px-4 py-2 rounded-xl bg-rose-600 text-xs font-semibold text-white">Descargar PDF</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="captureModal" class="fixed inset-0 z-40 hidden items-center justify-center bg-black/65 backdrop-blur-sm p-4 ui-overlay">
+    <div class="glass-panel rounded-2xl max-w-lg w-full p-5">
+      <h3 class="text-base font-bold text-white mb-3"><i class="fa-solid fa-camera text-emerald-400 mr-2"></i>Captura de Selección</h3>
+      <div class="rounded-xl overflow-hidden border border-slate-700 bg-slate-950 flex items-center justify-center max-h-64 mb-4 p-2">
+        <img id="capturePreviewImg" class="max-h-60 object-contain rounded-lg" alt="Captura" />
+      </div>
+      <div class="flex gap-1.5 flex-wrap justify-end">
+        <button onclick="closeModal('captureModal')" class="px-3 py-2 rounded-xl bg-slate-800 text-xs text-slate-300">Cerrar</button>
+        <button id="captureInsertBtn" class="px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white">📌 Pegar en Lienzo</button>
+        <button id="captureDownloadBtn" class="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white">Descargar PNG</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Controles de Zoom -->
+  <div class="fixed bottom-3 right-3 z-30 glass-panel rounded-xl px-2 py-1 flex items-center gap-1 ui-overlay">
+    <button id="zoomOutBtn" class="w-7 h-7 rounded-lg hover:bg-slate-700 text-slate-200"><i class="fa-solid fa-minus text-xs"></i></button>
+    <button id="zoomResetBtn" class="px-2 h-7 rounded-lg hover:bg-slate-700 text-xs font-mono font-semibold text-sky-300">100%</button>
+    <button id="zoomInBtn" class="w-7 h-7 rounded-lg hover:bg-slate-700 text-slate-200"><i class="fa-solid fa-plus text-xs"></i></button>
+  </div>
+
+  <div id="toastContainer" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <script>
+    if (window.pdfjsLib) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    }
+
+    // =========================================================================
+    // 1. PERSISTENCIA INDEXEDDB + ESTADO
+    // =========================================================================
+    const IDB_NAME = 'EnglishBoardProV1';
+    const IDB_STORE = 'workspace';
+
+    function idbOpen() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open(IDB_NAME, 1);
+        req.onupgradeneeded = () => req.result.createObjectStore(IDB_STORE);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+    async function idbSave(key, val) {
+      try {
+        const db = await idbOpen();
+        const tx = db.transaction(IDB_STORE, 'readwrite');
+        tx.objectStore(IDB_STORE).put(val, key);
+      } catch (e) {}
+    }
+    async function idbLoad(key) {
+      try {
+        const db = await idbOpen();
+        return await new Promise((res) => {
+          const tx = db.transaction(IDB_STORE, 'readonly');
+          const req = tx.objectStore(IDB_STORE).get(key);
+          req.onsuccess = () => res(req.result || null);
+          req.onerror = () => res(null);
+        });
+      } catch (e) { return null; }
+    }
+
+    function uid() { return 'id_' + Math.random().toString(36).slice(2, 9) + Date.now().toString(36); }
+
+    function createDefaultPage(title = 'English Studio — Inicio') {
+      return {
+        id: uid(), title, updatedAt: Date.now(),
+        camera: { x: 0, y: 0, zoom: 1 },
+        bgColor: '#121418', bgPattern: 'dots',
+        strokes: [], items: []
+      };
+    }
+
+    const workspace = {
+      version: 1,
+      activeNotebookId: null, activeFolderId: null, activePageId: null,
+      notebooks: []
+    };
+
+    function initDefaultWorkspace() {
+      const p1 = createDefaultPage('English Studio — Inicio');
+      const p2 = createDefaultPage('Pronunciación IPA y Canciones');
+      p1.items.push({
+        id: uid(), type: 'note', title: 'Bienvenida', x: 80, y: 90, w: 360, h: 215,
+        bgColor: '#181c26', textColor: '#f1f5f9', bgTransparent: false, fontSize: 14,
+        markdown: '# EnglishBoard Pro\n- Abre **/ɪ/ Fonética IPA** para escuchar los 44 fonemas.\n- Usa **🧩 Estructura** para armar bloques SVO.\n- Guarda palabras en **📚 Vocabulario** y practica con Flashcards.\n- Importa **Paper PDF** o videos de **YouTube** y usa el **🤖 IA Tutor** para traducir o corregir errores.\n- Enlaza páginas con `[[Pronunciación IPA y Canciones]]`.\n#english #ipa',
+        links: ['Pronunciación IPA y Canciones'], tags: ['english', 'ipa'], editing: false
+      });
+      const f1 = { id: uid(), name: 'General', pages: [p1, p2] };
+      const nb1 = { id: uid(), name: 'Mi Cuaderno de Inglés', folders: [f1] };
+      workspace.notebooks = [nb1];
+      workspace.activeNotebookId = nb1.id;
+      workspace.activeFolderId = f1.id;
+      workspace.activePageId = p1.id;
+    }
+
+    function getAllPages() {
+      const out = [];
+      workspace.notebooks.forEach(nb => nb.folders.forEach(fl => fl.pages.forEach(pg => out.push({ nb, fl, pg }))));
+      return out;
+    }
+    function getActivePageObj() {
+      const all = getAllPages();
+      return all.find(x => x.pg.id === workspace.activePageId) || all[0];
+    }
+
+    const state = {
+      camera: { x: 0, y: 0, zoom: 1 },
+      bgColor: '#121418', bgPattern: 'dots',
+      tool: 'pen', color: '#f1f5f9', strokeWidth: 3.5, palmRejection: true,
+      strokes: [], items: [],
+      history: [], historyIndex: -1,
+      selPath: [], selRect: null,
+      selectedStrokeIds: new Set(), selectedItemIds: new Set(), selHandles: [],
+      pendingPdfDoc: null, lastCaptureDataUrl: null,
+      readOnlyRoom: false
+    };
+
+    const canvas = document.getElementById('boardCanvas');
+    const ctx = canvas.getContext('2d');
+    const bgWorldLayer = document.getElementById('bgWorldLayer');
+    const worldLayer = document.getElementById('worldLayer');
+    const viewport = document.getElementById('viewport');
+    let dpr = window.devicePixelRatio || 1;
+    let activePointers = new Map();
+    let isDrawing = false, currentStroke = null, isPanning = false;
+    let panStart = { x: 0, y: 0, camX: 0, camY: 0 }, pinchStart = null;
+    let selAction = null, selStartPt = { x: 0, y: 0 }, selScaleAnchor = { x: 0, y: 0 }, selOrigSnapshot = null;
+
+    function screenToWorld(sx, sy) { return { x: (sx - state.camera.x) / state.camera.zoom, y: (sy - state.camera.y) / state.camera.zoom }; }
+    function worldToScreen(wx, wy) { return { x: wx * state.camera.zoom + state.camera.x, y: wy * state.camera.zoom + state.camera.y }; }
+
+    function showToast(msg, type = 'info') {
+      const c = document.getElementById('toastContainer');
+      const el = document.createElement('div');
+      const cls = {
+        info: 'bg-slate-800/95 text-slate-100 border-slate-600',
+        success: 'bg-emerald-900/95 text-emerald-100 border-emerald-500/60',
+        error: 'bg-rose-900/95 text-rose-100 border-rose-500/60'
+      };
+      el.className = `px-4 py-2 rounded-xl border text-xs font-semibold shadow-xl backdrop-blur-md transition-all duration-300 ${cls[type] || cls.info}`;
+      el.textContent = msg;
+      c.appendChild(el);
+      setTimeout(() => { el.style.opacity = '0'; setTimeout(() => el.remove(), 300); }, 3000);
+    }
+
+    function togglePanel(id) {
+      const el = document.getElementById(id);
+      const hidden = el.classList.contains('hidden');
+      ['mediaPanel', 'bgPanel'].forEach(p => { if (p !== id) document.getElementById(p).classList.add('hidden'); });
+      el.classList.toggle('hidden', !hidden);
+    }
+    function openModal(id) { const el = document.getElementById(id); el.classList.remove('hidden'); el.classList.add('flex'); }
+    function closeModal(id) { const el = document.getElementById(id); el.classList.add('hidden'); el.classList.remove('flex'); }
+
+    function speakEnglish(text, langOverride = null) {
+      if (!window.speechSynthesis || !text) return;
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = langOverride || document.getElementById('ipaAccentSelect')?.value || 'en-US';
+      u.rate = 0.92;
+      window.speechSynthesis.speak(u);
+    }
+
+    // =========================================================================
+    // 2. CONFIGURACIÓN GEMINI API + FIREBASE
+    // =========================================================================
+    const config = {
+      geminiKey: localStorage.getItem('engboard_gemini_key') || localStorage.getItem('pizarra_gemini_key') || '',
+      geminiModel: localStorage.getItem('engboard_gemini_model') || 'gemini-2.5-flash',
+      firebaseJson: localStorage.getItem('engboard_firebase_json') || ''
+    };
+
+    let fbApp = null, fbAuth = null, fbDb = null, currentUser = null;
+    let activeRoomCode = null, roomUnsub = null, mirrorChannel = null;
+    try { mirrorChannel = new BroadcastChannel('englishboard_mirror_v1'); } catch (e) {}
+    const CLIENT_ID = uid();
+
+    function initFirebaseIfConfigured() {
+      if (!config.firebaseJson.trim() || !window.firebase) return;
+      try {
+        const cfgObj = JSON.parse(config.firebaseJson);
+        fbApp = firebase.apps.length ? firebase.apps[0] : firebase.initializeApp(cfgObj);
+        fbAuth = firebase.auth();
+        fbDb = firebase.firestore();
+        document.getElementById('cloudStatusDot').className = 'absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-amber-400';
+        fbAuth.onAuthStateChanged(user => {
+          currentUser = user;
+          if (user) {
+            document.getElementById('googleAuthText').textContent = user.displayName?.split(' ')[0] || 'Conectado';
+            document.getElementById('userSyncLabel').textContent = `☁️ ${user.email}`;
+            document.getElementById('cloudStatusDot').className = 'absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-emerald-400';
+          } else {
+            document.getElementById('googleAuthText').textContent = 'Google';
+            document.getElementById('userSyncLabel').textContent = 'Offline (IndexedDB)';
+          }
+        });
+      } catch (e) { showToast('JSON de Firebase inválido.', 'error'); }
+    }
+
+    async function callGemini(parts, systemInstruction = '') {
+      if (!config.geminiKey.trim()) {
+        showToast('Configura tu Gemini API Key en ⚙️ Configuración.', 'error');
+        openSettingsModal();
+        throw new Error('NO_API_KEY');
+      }
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.geminiModel)}:generateContent?key=${encodeURIComponent(config.geminiKey.trim())}`;
+      const payload = { contents: [{ role: 'user', parts }] };
+      if (systemInstruction) payload.systemInstruction = { parts: [{ text: systemInstruction }] };
+      const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      return data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
+    }
+
+    function openSettingsModal() {
+      document.getElementById('cfgGeminiKey').value = config.geminiKey;
+      document.getElementById('cfgGeminiModel').value = config.geminiModel;
+      document.getElementById('cfgFirebaseJson').value = config.firebaseJson;
+      openModal('settingsModal');
+    }
+    document.getElementById('openSettingsBtn').onclick = openSettingsModal;
+    document.getElementById('saveSettingsBtn').onclick = () => {
+      config.geminiKey = document.getElementById('cfgGeminiKey').value.trim();
+      config.geminiModel = document.getElementById('cfgGeminiModel').value;
+      config.firebaseJson = document.getElementById('cfgFirebaseJson').value.trim();
+      localStorage.setItem('engboard_gemini_key', config.geminiKey);
+      localStorage.setItem('engboard_gemini_model', config.geminiModel);
+      localStorage.setItem('engboard_firebase_json', config.firebaseJson);
+      initFirebaseIfConfigured();
+      closeModal('settingsModal');
+      showToast('Configuración guardada', 'success');
+    };
+
+    document.getElementById('googleAuthBtn').onclick = async () => {
+      if (!fbAuth) { showToast('Configura Firebase en ⚙️', 'info'); openSettingsModal(); return; }
+      if (currentUser) { await fbAuth.signOut(); showToast('Sesión cerrada', 'info'); return; }
+      try {
+        const provider = new firebase.auth.GoogleAuthProvider();
+        provider.addScope('https://www.googleapis.com/auth/drive.file');
+        const res = await fbAuth.signInWithPopup(provider);
+        if (res.credential?.accessToken) localStorage.setItem('engboard_drive_token', res.credential.accessToken);
+        showToast('Conectado con Google', 'success');
+      } catch (e) { showToast('Error Auth: ' + e.message, 'error'); }
+    };
+
+    async function saveWorkspaceToDrive() {
+      const token = localStorage.getItem('engboard_drive_token');
+      if (!token) { showToast('Conecta Google primero.', 'info'); return; }
+      syncActivePageToWorkspace();
+      const name = 'englishboard_pro_backup.json';
+      const searchRes = await fetch(`https://www.googleapis.com/drive/v3/files?q=name='${name}' and trashed=false&fields=files(id)`, { headers: { Authorization: 'Bearer ' + token } });
+      const searchData = await searchRes.json();
+      const existingId = searchData.files?.[0]?.id;
+      const form = new FormData();
+      form.append('metadata', new Blob([JSON.stringify({ name, mimeType: 'application/json' })], { type: 'application/json' }));
+      form.append('file', new Blob([JSON.stringify(workspace)], { type: 'application/json' }));
+      const url = existingId ? `https://www.googleapis.com/upload/drive/v3/files/${existingId}?uploadType=multipart` : 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart';
+      await fetch(url, { method: existingId ? 'PATCH' : 'POST', headers: { Authorization: 'Bearer ' + token }, body: form });
+      showToast('Respaldo guardado en Drive', 'success');
+    }
+
+    async function loadWorkspaceFromDrive() {
+      const token = localStorage.getItem('engboard_drive_token');
+      if (!token) { showToast('Conecta Google primero.', 'info'); return; }
+      const searchRes = await fetch(`https://www.googleapis.com/drive/v3/files?q=name='englishboard_pro_backup.json' and trashed=false&fields=files(id)`, { headers: { Authorization: 'Bearer ' + token } });
+      const id = (await searchRes.json()).files?.[0]?.id;
+      if (!id) { showToast('Sin respaldo previo en Drive.', 'info'); return; }
+      const data = await (await fetch(`https://www.googleapis.com/drive/v3/files/${id}?alt=media`, { headers: { Authorization: 'Bearer ' + token } })).json();
+      if (data.notebooks) { Object.assign(workspace, data); loadPageIntoBoard(workspace.activePageId || getAllPages()[0].pg.id); showToast('Cargado desde Drive', 'success'); }
+    }
+
+    // Modo Espejo / Sala
+    document.getElementById('openShareBtn').onclick = () => openModal('shareModal');
+    function broadcastSync(includeCam = false) {
+      if (!mirrorChannel || state.readOnlyRoom) return;
+      try {
+        mirrorChannel.postMessage({
+          senderId: CLIENT_ID, strokes: state.strokes, items: state.items.filter(it => !it.isBlob),
+          bgColor: state.bgColor, bgPattern: state.bgPattern,
+          camera: (document.getElementById('mirrorPresenterChk').checked || includeCam) ? state.camera : null
+        });
+      } catch (e) {}
+    }
+    if (mirrorChannel) {
+      mirrorChannel.onmessage = (ev) => {
+        const d = ev.data; if (!d || d.senderId === CLIENT_ID) return;
+        if (d.strokes) state.strokes = d.strokes;
+        if (d.items) state.items = d.items;
+        if (d.camera && document.getElementById('mirrorFollowChk').checked) state.camera = { ...d.camera };
+        renderWorldItems(); renderCanvas();
+      };
+    }
+    document.getElementById('createRoomBtn').onclick = () => {
+      activeRoomCode = 'ENG-' + Math.random().toString(36).slice(2, 6).toUpperCase();
+      document.getElementById('activeRoomBox').classList.remove('hidden');
+      document.getElementById('activeRoomCode').textContent = activeRoomCode;
+      document.getElementById('roomBadgeText').textContent = activeRoomCode;
+      showToast('Sala creada: ' + activeRoomCode, 'success');
+    };
+    document.getElementById('leaveRoomBtn').onclick = () => { activeRoomCode = null; document.getElementById('activeRoomBox').classList.add('hidden'); document.getElementById('roomBadgeText').textContent = 'Espejo'; };
+    document.getElementById('joinRoomBtn').onclick = () => { const c = document.getElementById('joinRoomInput').value.trim().toUpperCase(); if (c) { activeRoomCode = c; document.getElementById('roomBadgeText').textContent = c; showToast('Conectado a ' + c, 'success'); } };
+
+    // =========================================================================
+    // 3. TABLA DE 44 SIGNOS FONÉTICOS IPA
+    // =========================================================================
+    const IPA_DATA = {
+      short: [
+        { s: 'ɪ', w: 'ship', ipa: '/ʃɪp/', tip: 'Corta y relajada, entre la "i" y la "e" española.' },
+        { s: 'e', w: 'bed', ipa: '/bed/', tip: 'Similar a la "e" española, boca ligeramente abierta.' },
+        { s: 'æ', w: 'cat', ipa: '/kæt/', tip: 'Abre la boca para decir "a", pero intenta decir "e".' },
+        { s: 'ʌ', w: 'cup', ipa: '/kʌp/', tip: 'Sonido corto y seco desde el centro de la boca.' },
+        { s: 'ɒ', w: 'hot', ipa: '/hɒt/', tip: 'Corta y redondeada (típica en inglés británico).' },
+        { s: 'ʊ', w: 'book', ipa: '/bʊk/', tip: 'Como una "u" muy corta y relajada.' },
+        { s: 'ə', w: 'about', ipa: '/əˈbaʊt/', tip: 'La famosa "schwa": neutra, rápida y sin esfuerzo.' }
+      ],
+      long: [
+        { s: 'iː', w: 'sheep', ipa: '/ʃiːp/', tip: 'Estira los labios como en una sonrisa y alarga el sonido.' },
+        { s: 'ɑː', w: 'car', ipa: '/kɑːr/', tip: 'Abre bien la mandíbula y suena profundo atrás.' },
+        { s: 'ɔː', w: 'door', ipa: '/dɔːr/', tip: 'Labios redondeados, sonido "o" largo y firme.' },
+        { s: 'uː', w: 'food', ipa: '/fuːd/', tip: 'Labios bien cerrados hacia adelante, larga.' },
+        { s: 'ɜː', w: 'bird', ipa: '/bɜːrd/', tip: 'Vocal central larga, lengua relajada en el medio.' }
+      ],
+      diphthongs: [
+        { s: 'eɪ', w: 'face', ipa: '/feɪs/', tip: 'Desliza de /e/ hacia /ɪ/.' },
+        { s: 'aɪ', w: 'price', ipa: '/praɪs/', tip: 'De una "a" abierta a /ɪ/.' },
+        { s: 'ɔɪ', w: 'boy', ipa: '/bɔɪ/', tip: 'De /ɔ/ redondeada a /ɪ/.' },
+        { s: 'aʊ', w: 'mouth', ipa: '/maʊθ/', tip: 'De "a" hacia /ʊ/.' },
+        { s: 'oʊ', w: 'go', ipa: '/ɡoʊ/', tip: 'De "o" hacia /ʊ/ (en UK es /əʊ/).' },
+        { s: 'ɪə', w: 'near', ipa: '/nɪər/', tip: 'De /ɪ/ hacia la schwa /ə/.' },
+        { s: 'eə', w: 'square', ipa: '/skweər/', tip: 'De /e/ hacia /ə/.' },
+        { s: 'ʊə', w: 'tour', ipa: '/tʊər/', tip: 'De /ʊ/ hacia /ə/.' }
+      ],
+      consonants: [
+        { s: 'p', w: 'pen', ipa: '/pen/', tip: 'Oclusiva sorda: libera una pequeña explosión de aire.' },
+        { s: 'b', w: 'bad', ipa: '/bæd/', tip: 'Como la "p", pero vibran las cuerdas vocales.' },
+        { s: 't', w: 'tea', ipa: '/tiː/', tip: 'Punta de la lengua en los alvéolos con aire.' },
+        { s: 'd', w: 'dog', ipa: '/dɒɡ/', tip: 'Sonora con la lengua detrás de los dientes.' },
+        { s: 'k', w: 'cat', ipa: '/kæt/', tip: 'Atrás en el paladar blando, sorda.' },
+        { s: 'ɡ', w: 'go', ipa: '/ɡoʊ/', tip: 'Atrás en el paladar blando, sonora.' },
+        { s: 'tʃ', w: 'chair', ipa: '/tʃeər/', tip: 'Como la "ch" española firme.' },
+        { s: 'dʒ', w: 'job', ipa: '/dʒɒb/', tip: 'Como "ch" pero vibrando las cuerdas vocales.' },
+        { s: 'f', w: 'fish', ipa: '/fɪʃ/', tip: 'Dientes superiores sobre el labio inferior, sorda.' },
+        { s: 'v', w: 'very', ipa: '/ˈveri/', tip: 'Igual que "f", pero VIBRA el labio inferior.' },
+        { s: 'θ', w: 'think', ipa: '/θɪŋk/', tip: 'Lengua entre los dientes, sopla suave sin vibrar.' },
+        { s: 'ð', w: 'this', ipa: '/ðɪs/', tip: 'Lengua entre los dientes, VIBRA al pronunciar.' },
+        { s: 's', w: 'see', ipa: '/siː/', tip: 'Siseo sordo sin vibración.' },
+        { s: 'z', w: 'zoo', ipa: '/zuː/', tip: 'Como un zumbido de abeja (vibración sonora).' },
+        { s: 'ʃ', w: 'she', ipa: '/ʃiː/', tip: 'Como pedir silencio "shh".' },
+        { s: 'ʒ', w: 'vision', ipa: '/ˈvɪʒən/', tip: 'Como "shh" pero vibrando la garganta.' },
+        { s: 'h', w: 'hat', ipa: '/hæt/', tip: 'Exhalación suave de aire, nunca como "j" fuerte.' },
+        { s: 'm', w: 'man', ipa: '/mæn/', tip: 'Nasal con labios cerrados.' },
+        { s: 'n', w: 'no', ipa: '/noʊ/', tip: 'Nasal con lengua arriba.' },
+        { s: 'ŋ', w: 'sing', ipa: '/sɪŋ/', tip: 'Nasal atrás en la garganta (no pronuncies la g).' },
+        { s: 'l', w: 'leg', ipa: '/leɡ/', tip: 'Lateral sonora.' },
+        { s: 'r', w: 'red', ipa: '/red/', tip: 'Curva la lengua hacia atrás SIN tocar el paladar.' },
+        { s: 'j', w: 'yes', ipa: '/jes/', tip: 'Como una "i" rápida antes de vocal.' },
+        { s: 'w', w: 'we', ipa: '/wiː/', tip: 'Redondea los labios como una "u" rápida.' }
+      ]
+    };
+
+    let activeIpaItem = IPA_DATA.long[0];
+    function renderIpaChart() {
+      const fill = (id, list, bgCls) => {
+        const box = document.getElementById(id); box.innerHTML = '';
+        list.forEach(item => {
+          const d = document.createElement('div');
+          d.className = `ipa-card rounded-xl p-2 border border-slate-700/70 ${bgCls} text-center flex flex-col items-center justify-center`;
+          d.innerHTML = `<span class="text-lg font-mono font-bold text-white leading-tight">${item.s}</span><span class="text-[10px] text-slate-300 truncate w-full">${item.w}</span>`;
+          d.onclick = () => {
+            activeIpaItem = item;
+            document.getElementById('ipaBigSym').textContent = `/${item.s}/`;
+            document.getElementById('ipaDetailTitle').textContent = `${item.w} — ${item.ipa}`;
+            document.getElementById('ipaDetailTip').textContent = item.tip;
+            speakEnglish(item.w);
+          };
+          box.appendChild(d);
+        });
+      };
+      fill('ipaShortVowels', IPA_DATA.short, 'bg-sky-950/60');
+      fill('ipaLongVowels', IPA_DATA.long, 'bg-cyan-950/60');
+      fill('ipaDiphthongs', IPA_DATA.diphthongs, 'bg-violet-950/60');
+      fill('ipaConsonants', IPA_DATA.consonants, 'bg-amber-950/50');
+    }
+    document.getElementById('openIpaBtn').onclick = () => { openModal('ipaModal'); renderIpaChart(); };
+    document.getElementById('ipaSpeakWordBtn').onclick = () => speakEnglish(activeIpaItem.w);
+    document.getElementById('ipaPasteOneBtn').onclick = () => {
+      const c = screenToWorld(window.innerWidth / 2, window.innerHeight / 2);
+      createNoteAt(c.x - 130, c.y - 70, `## /${activeIpaItem.s}/ — **${activeIpaItem.w}**\n\`${activeIpaItem.ipa}\`\n> ${activeIpaItem.tip}\n#ipa #fonética`);
+      closeModal('ipaModal');
+    };
+    document.getElementById('ipaPasteChartBtn').onclick = () => {
+      const c = screenToWorld(window.innerWidth / 2, window.innerHeight / 2);
+      createNoteAt(c.x - 180, c.y - 100, `## 🔊 Vocales clave IPA\n- **Cortas:** /ɪ/ ship • /e/ bed • /æ/ cat • /ʌ/ cup • /ʊ/ book • /ə/ about\n- **Largas:** /iː/ sheep • /ɑː/ car • /ɔː/ door • /uː/ food • /ɜː/ bird\n#ipa`);
+      closeModal('ipaModal');
+    };
+
+    // =========================================================================
+    // 4. ESTRUCTURA DE ORACIONES & DIDÁCTICA
+    // =========================================================================
+    function updateStructurePreview() {
+      const s = document.getElementById('stSubj').value.trim();
+      const a = document.getElementById('stAux').value.trim();
+      const v = document.getElementById('stVerb').value.trim();
+      const o = document.getElementById('stObj').value.trim();
+      const e = document.getElementById('stExtra').value.trim();
+      const parts = [
+        s && `<span class="text-sky-400">${s}</span>`,
+        a && `<span class="text-amber-400">${a}</span>`,
+        v && `<span class="text-emerald-400">${v}</span>`,
+        o && `<span class="text-rose-400">${o}</span>`,
+        e && `<span class="text-violet-400">${e}</span>`
+      ].filter(Boolean);
+      document.getElementById('stPreview').innerHTML = parts.join(' ');
+    }
+    ['stSubj','stAux','stVerb','stObj','stExtra'].forEach(id => document.getElementById(id).oninput = updateStructurePreview);
+    document.getElementById('openStructureBtn').onclick = () => { openModal('structureModal'); updateStructurePreview(); };
+    document.querySelectorAll('.st-preset-btn').forEach(b => b.onclick = () => {
+      const p = b.getAttribute('data-st-preset');
+      if (p === 'present') { stSubj.value = 'I'; stAux.value = "don't mind"; stVerb.value = 'spending'; stObj.value = 'every day'; stExtra.value = 'learning English'; }
+      else if (p === 'question') { stSubj.value = 'Does'; stAux.value = 'she'; stVerb.value = 'want'; stObj.value = 'to stay'; stExtra.value = 'a while?'; }
+      else { stSubj.value = 'She'; stAux.value = 'will'; stVerb.value = 'be loved'; stObj.value = 'forever'; stExtra.value = ''; }
+      updateStructurePreview();
+    });
+    document.getElementById('stSpeakBtn').onclick = () => {
+      speakEnglish([stSubj.value, stAux.value, stVerb.value, stObj.value, stExtra.value].filter(Boolean).join(' '));
+    };
+    document.getElementById('stPasteBtn').onclick = () => {
+      const s = [stSubj.value, stAux.value, stVerb.value, stObj.value, stExtra.value].filter(Boolean).join(' ');
+      const c = screenToWorld(window.innerWidth / 2, window.innerHeight / 2);
+      createNoteAt(c.x - 160, c.y - 70, `## 🧩 Estructura SVO\n**"${s}"**\n- **Sujeto:** ${stSubj.value || '—'}\n- **Auxiliar:** ${stAux.value || '—'}\n- **Verbo:** ${stVerb.value || '—'}\n#grammar`);
+      closeModal('structureModal');
+    };
+    function pasteDidacticNote(md) {
+      const c = screenToWorld(window.innerWidth / 2, window.innerHeight / 2);
+      createNoteAt(c.x - 150, c.y - 80, md);
+      closeModal('structureModal');
+    }
+
+    // =========================================================================
+    // 5. VOCABULARIO, CHUNKS & FLASHCARDS
+    // =========================================================================
+    let vocabList = JSON.parse(localStorage.getItem('engboard_vocab') || 'null') || [
+      { id: uid(), word: 'wind up', ipa: '/waɪnd ʌp/', meaning: 'terminar en un lugar o situación', example: 'I wound up at your door.' },
+      { id: uid(), word: "don't mind + -ing", ipa: '/doʊnt maɪnd/', meaning: 'no importar hacer algo', example: "I don't mind waiting." },
+      { id: uid(), word: 'compromise', ipa: '/ˈkɒm.prə.maɪz/', meaning: 'acuerdo mutuo / ceder en parte', example: 'It is compromise that moves us along.' },
+      { id: uid(), word: 'tend to', ipa: '/tend tuː/', meaning: 'tender a / soler', example: 'I tend to get insecure.' }
+    ];
+    let flashIndex = 0;
+
+    function saveVocab() { localStorage.setItem('engboard_vocab', JSON.stringify(vocabList)); }
+    function renderVocabTable() {
+      const tbody = document.getElementById('vocabTableBody'); tbody.innerHTML = '';
+      vocabList.forEach((v, idx) => {
+        const tr = document.createElement('tr');
+        tr.className = 'hover:bg-slate-800/40';
+        tr.innerHTML = `<td class="p-2.5 font-bold text-white">${v.word}</td><td class="p-2.5 font-mono text-cyan-300">${v.ipa || ''}</td><td class="p-2.5 text-emerald-200">${v.meaning}</td><td class="p-2.5 text-slate-300 italic">${v.example || ''}</td>
+          <td class="p-2.5 text-right whitespace-nowrap space-x-1">
+            <button class="v-say px-2 py-1 rounded bg-sky-700/70 text-white" title="Escuchar"><i class="fa-solid fa-volume-high"></i></button>
+            <button class="v-pin px-2 py-1 rounded bg-emerald-700/70 text-white" title="Pegar en lienzo">📌</button>
+            <button class="v-del px-2 py-1 rounded bg-rose-900/70 text-rose-200" title="Eliminar">×</button>
+          </td>`;
+        tr.querySelector('.v-say').onclick = () => speakEnglish(v.word);
+        tr.querySelector('.v-pin').onclick = () => {
+          const c = screenToWorld(window.innerWidth / 2, window.innerHeight / 2);
+          createNoteAt(c.x - 140, c.y - 60, `### ${v.word} \`${v.ipa}\`\n**Significado:** ${v.meaning}\n*${v.example}*\n#vocab`);
+          closeModal('vocabModal');
+        };
+        tr.querySelector('.v-del').onclick = () => { vocabList.splice(idx, 1); saveVocab(); renderVocabTable(); };
+        tbody.appendChild(tr);
+      });
+    }
+    function renderFlashcard() {
+      if (!vocabList.length) return;
+      flashIndex = (flashIndex + vocabList.length) % vocabList.length;
+      const v = vocabList[flashIndex];
+      document.getElementById('flashWord').textContent = v.word;
+      document.getElementById('flashIpa').textContent = v.ipa || '';
+      document.getElementById('flashMeaning').textContent = v.meaning;
+      document.getElementById('flashExample').textContent = v.example || '';
+      document.getElementById('flashFront').classList.remove('hidden');
+      document.getElementById('flashBack').classList.add('hidden');
+      document.getElementById('flashCounter').textContent = `${flashIndex + 1} / ${vocabList.length}`;
+    }
+    document.getElementById('openVocabBtn').onclick = () => { openModal('vocabModal'); renderVocabTable(); renderFlashcard(); };
+    document.getElementById('vAddBtn').onclick = () => {
+      const w = document.getElementById('vWord').value.trim(), m = document.getElementById('vMeaning').value.trim();
+      if (!w || !m) { showToast('Escribe la expresión y su significado.', 'error'); return; }
+      vocabList.unshift({ id: uid(), word: w, ipa: document.getElementById('vIpa').value.trim(), meaning: m, example: document.getElementById('vExample').value.trim() });
+      saveVocab(); renderVocabTable();
+      ['vWord','vIpa','vMeaning','vExample'].forEach(id => document.getElementById(id).value = '');
+      showToast('Agregado al vocabulario', 'success');
+    };
+    document.getElementById('vocabTabList').onclick = () => { document.getElementById('vocabListView').classList.remove('hidden'); document.getElementById('vocabFlashView').classList.add('hidden'); document.getElementById('vocabTabList').className = 'px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold'; document.getElementById('vocabTabFlash').className = 'px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 text-xs font-semibold'; };
+    document.getElementById('vocabTabFlash').onclick = () => { document.getElementById('vocabListView').classList.add('hidden'); document.getElementById('vocabFlashView').classList.remove('hidden'); document.getElementById('vocabFlashView').classList.add('flex'); document.getElementById('vocabTabFlash').className = 'px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold'; document.getElementById('vocabTabList').className = 'px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 text-xs font-semibold'; renderFlashcard(); };
+    document.getElementById('flashCardBox').onclick = () => { document.getElementById('flashFront').classList.toggle('hidden'); document.getElementById('flashBack').classList.toggle('hidden'); };
+    document.getElementById('flashPrevBtn').onclick = () => { flashIndex--; renderFlashcard(); };
+    document.getElementById('flashNextBtn').onclick = () => { flashIndex++; renderFlashcard(); };
+    document.getElementById('flashSpeakBtn').onclick = () => speakEnglish(vocabList[flashIndex]?.word);
+
+    // =========================================================================
+    // 6. GENERADOR AUTOMÁTICO DE EXÁMENES (IA)
+    // =========================================================================
+    let currentExam = [];
+    document.getElementById('openExamBtn').onclick = () => openModal('examModal');
+    document.getElementById('generateExamBtn').onclick = async () => {
+      const topic = document.getElementById('examTopicInput').value.trim() || 'General English grammar, phrasal verbs and pronunciation';
+      const src = document.getElementById('examSourceSelect').value;
+      const lvl = document.getElementById('examLevelSelect').value;
+      const count = +document.getElementById('examCountSelect').value;
+      let contextText = '';
+      if (src === 'vocab') contextText = 'Basado en este vocabulario: ' + vocabList.map(v => `${v.word} (${v.meaning})`).join('; ');
+      else if (src === 'board') contextText = 'Basado en estas notas del lienzo: ' + state.items.filter(i => i.type === 'note').map(i => i.markdown).join('\n');
+
+      const area = document.getElementById('examContentArea');
+      area.innerHTML = '<div class="p-8 text-center text-amber-300"><i class="fa-solid fa-spinner fa-spin text-2xl mb-2"></i><br/>Generando examen automático con IA...</div>';
+      document.getElementById('examFooter').classList.add('hidden');
+
+      try {
+        const raw = await callGemini([
+          { text: `Crea un examen de inglés nivel ${lvl} de ${count} preguntas de opción múltiple sobre: "${topic}". ${contextText}. Devuelve ÚNICAMENTE un arreglo JSON válido (sin markdown ni texto extra) con este formato: [{"q":"Pregunta en inglés","options":["A","B","C","D"],"answer":0,"explanation":"Explicación breve en español"}] donde answer es el índice 0-3.` }
+        ]);
+        const cleaned = raw.replace(/```json|```/gi, '').trim();
+        currentExam = JSON.parse(cleaned);
+        if (!Array.isArray(currentExam) || !currentExam.length) throw new Error('Formato inválido');
+
+        area.innerHTML = '';
+        currentExam.forEach((item, qi) => {
+          const card = document.createElement('div');
+          card.className = 'p-3.5 rounded-xl bg-slate-900/90 border border-slate-700/80 space-y-2';
+          card.id = `examQ_${qi}`;
+          card.innerHTML = `<div class="font-bold text-white text-sm">${qi + 1}. ${item.q}</div>` +
+            `<div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">` +
+            item.options.map((opt, oi) => `<label class="flex items-center gap-2 p-2 rounded-lg bg-slate-800/80 hover:bg-slate-700 cursor-pointer"><input type="radio" name="eq_${qi}" value="${oi}" class="accent-amber-400" /><span>${opt}</span></label>`).join('') +
+            `</div><div class="exam-exp hidden text-[11px] p-2 rounded-lg mt-1"></div>`;
+          area.appendChild(card);
+        });
+        document.getElementById('examFooter').classList.remove('hidden');
+        document.getElementById('examScoreLabel').textContent = 'Responde y pulsa Calificar.';
+      } catch (e) {
+        area.innerHTML = `<div class="p-6 text-center text-rose-300">No se pudo generar el examen. Verifica tu Gemini API Key en ⚙️ Configuración.</div>`;
+      }
+    };
+
+    document.getElementById('examGradeBtn').onclick = () => {
+      let score = 0;
+      currentExam.forEach((item, qi) => {
+        const sel = document.querySelector(`input[name="eq_${qi}"]:checked`);
+        const exp = document.querySelector(`#examQ_${qi} .exam-exp`);
+        exp.classList.remove('hidden');
+        if (sel && +sel.value === item.answer) {
+          score++;
+          exp.className = 'exam-exp text-[11px] p-2 rounded-lg mt-1 bg-emerald-950/70 border border-emerald-600/40 text-emerald-200';
+          exp.textContent = `✓ ¡Correcto! ${item.explanation}`;
+        } else {
+          exp.className = 'exam-exp text-[11px] p-2 rounded-lg mt-1 bg-rose-950/70 border border-rose-600/40 text-rose-200';
+          exp.textContent = `✗ Respuesta correcta: "${item.options[item.answer]}". ${item.explanation}`;
+        }
+      });
+      const pct = Math.round((score / currentExam.length) * 100);
+      document.getElementById('examScoreLabel').textContent = `Calificación: ${score} / ${currentExam.length} (${pct}%)`;
+    };
+    document.getElementById('examPasteBoardBtn').onclick = () => {
+      const c = screenToWorld(window.innerWidth / 2, window.innerHeight / 2);
+      createNoteAt(c.x - 160, c.y - 80, `## 📝 Resultado de Examen\n**${document.getElementById('examScoreLabel').textContent}**\nTema: ${document.getElementById('examTopicInput').value || 'Inglés'}\n#examen`);
+      closeModal('examModal');
+    };
+
+    // =========================================================================
+    // 7. CUADERNOS, BACKLINKS, ETIQUETAS Y GRAFO (OBSIDIAN)
+    // =========================================================================
+    function syncActivePageToWorkspace() {
+      const obj = getActivePageObj(); if (!obj) return;
+      obj.pg.camera = { ...state.camera }; obj.pg.bgColor = state.bgColor; obj.pg.bgPattern = state.bgPattern;
+      obj.pg.strokes = state.strokes; obj.pg.items = state.items; obj.pg.updatedAt = Date.now();
+    }
+    function loadPageIntoBoard(pageId) {
+      syncActivePageToWorkspace();
+      const target = getAllPages().find(x => x.pg.id === pageId); if (!target) return;
+      workspace.activeNotebookId = target.nb.id; workspace.activeFolderId = target.fl.id; workspace.activePageId = target.pg.id;
+      state.camera = { ...(target.pg.camera || { x: 0, y: 0, zoom: 1 }) };
+      state.bgColor = target.pg.bgColor || '#121418'; state.bgPattern = target.pg.bgPattern || 'dots';
+      state.strokes = target.pg.strokes || []; state.items = target.pg.items || [];
+      state.history = []; state.historyIndex = -1; clearSelection();
+      document.getElementById('activePageBadge').textContent = target.pg.title;
+      renderWorldItems(); renderCanvas(); pushHistory(); renderNotebookTree(); renderBacklinksAndTags();
+    }
+    function toggleNotebookDrawer(force) {
+      const d = document.getElementById('notebookDrawer');
+      const open = !d.classList.contains('-translate-x-[115%]');
+      d.classList.toggle('-translate-x-[115%]', !(typeof force === 'boolean' ? force : !open));
+      if (!d.classList.contains('-translate-x-[115%]')) { renderNotebookTree(); renderBacklinksAndTags(); }
+    }
+    document.getElementById('toggleNotebookDrawerBtn').onclick = () => toggleNotebookDrawer();
+    document.querySelectorAll('.nb-tab-btn').forEach(b => b.onclick = () => {
+      const t = b.getAttribute('data-nb-tab');
+      document.querySelectorAll('.nb-tab-btn').forEach(x => x.className = 'nb-tab-btn py-1.5 rounded-lg bg-slate-800 text-slate-300');
+      b.className = 'nb-tab-btn py-1.5 rounded-lg bg-sky-600 text-white';
+      document.getElementById('nbTabTree').classList.toggle('hidden', t !== 'tree');
+      document.getElementById('nbTabBacklinks').classList.toggle('hidden', t !== 'backlinks');
+      document.getElementById('nbTabTags').classList.toggle('hidden', t !== 'tags');
+      renderBacklinksAndTags();
+    });
+
+    function renderNotebookTree() {
+      const cont = document.getElementById('notebookTreeContainer'); cont.innerHTML = '';
+      workspace.notebooks.forEach(nb => {
+        const nbDiv = document.createElement('div');
+        nbDiv.className = 'rounded-xl bg-slate-900/80 border border-slate-800 p-2 space-y-1.5';
+        nbDiv.innerHTML = `<div class="font-bold text-sky-300 truncate"><i class="fa-solid fa-book mr-1.5"></i>${nb.name}</div>`;
+        nb.folders.forEach(fl => {
+          const flDiv = document.createElement('div');
+          flDiv.className = 'pl-2 border-l border-slate-700/70 space-y-1';
+          flDiv.innerHTML = `<div class="text-[11px] font-semibold text-emerald-300">${fl.name}</div>`;
+          fl.pages.forEach(pg => {
+            const row = document.createElement('div');
+            const active = pg.id === workspace.activePageId;
+            row.className = `px-2 py-1.5 rounded-lg cursor-pointer truncate ${active ? 'bg-sky-600/30 border border-sky-500/50 text-white font-semibold' : 'hover:bg-slate-800 text-slate-300'}`;
+            row.textContent = pg.title;
+            row.onclick = () => loadPageIntoBoard(pg.id);
+            flDiv.appendChild(row);
+          });
+          nbDiv.appendChild(flDiv);
+        });
+        cont.appendChild(nbDiv);
+      });
+    }
+    document.getElementById('addNotebookBtn').onclick = () => { const n = prompt('Nuevo cuaderno:'); if (!n) return; const np = createDefaultPage('Apuntes 1'); workspace.notebooks.push({ id: uid(), name: n.trim(), folders: [{ id: uid(), name: 'General', pages: [np] }] }); loadPageIntoBoard(np.id); };
+    document.getElementById('addFolderBtn').onclick = () => { const n = prompt('Nuevo tema/carpeta:'); const nb = workspace.notebooks.find(x => x.id === workspace.activeNotebookId) || workspace.notebooks[0]; if (!n || !nb) return; const np = createDefaultPage('Lienzo 1'); nb.folders.push({ id: uid(), name: n.trim(), pages: [np] }); loadPageIntoBoard(np.id); };
+    document.getElementById('addPageBtn').onclick = () => { const n = prompt('Nuevo lienzo:'); const obj = getActivePageObj(); if (!n || !obj) return; const np = createDefaultPage(n.trim()); obj.fl.pages.push(np); loadPageIntoBoard(np.id); };
+
+    function extractLinksAndTags(md) {
+      return {
+        links: [...new Set([...(md.matchAll(/\[\[([^\]]+)\]\]/g))].map(m => m[1].trim()).filter(Boolean))],
+        tags: [...new Set([...(md.matchAll(/(?:^|\s)#([a-zA-ZáéíóúÁÉÍÓÚñÑ0-9_-]+)/g))].map(m => m[1].toLowerCase()))]
+      };
+    }
+    function navigateToWikilink(targetName) {
+      syncActivePageToWorkspace();
+      const hit = getAllPages().find(x => x.pg.title.toLowerCase() === targetName.trim().toLowerCase());
+      if (hit) { loadPageIntoBoard(hit.pg.id); return; }
+      if (confirm(`Crear nuevo lienzo "${targetName}"?`)) { const np = createDefaultPage(targetName.trim()); getActivePageObj().fl.pages.push(np); loadPageIntoBoard(np.id); }
+    }
+    function renderBacklinksAndTags() {
+      syncActivePageToWorkspace();
+      const active = getActivePageObj(); if (!active) return;
+      const blBox = document.getElementById('backlinksList'); blBox.innerHTML = '';
+      getAllPages().forEach(({ pg }) => (pg.items || []).forEach(it => {
+        if (it.type === 'note' && (it.links || []).some(l => l.toLowerCase() === active.pg.title.toLowerCase())) {
+          const b = document.createElement('button');
+          b.className = 'w-full text-left p-2 rounded-lg bg-slate-800/80 text-violet-300';
+          b.textContent = '← ' + pg.title; b.onclick = () => loadPageIntoBoard(pg.id); blBox.appendChild(b);
+        }
+      }));
+      const tList = document.getElementById('tagsList'); tList.innerHTML = '';
+      const tags = new Set();
+      getAllPages().forEach(({ pg }) => (pg.items || []).forEach(it => (it.tags || []).forEach(t => tags.add(t))));
+      [...tags].sort().forEach(t => { const s = document.createElement('span'); s.className = 'tag-pill px-2 py-1'; s.textContent = '#' + t; tList.appendChild(s); });
+    }
+    function openGraphModal() { openModal('graphModal'); setTimeout(initGraphView, 40); }
+    document.getElementById('openGraphBtn').onclick = openGraphModal;
+    function initGraphView() {
+      const gc = document.getElementById('graphCanvas'), r = gc.parentElement.getBoundingClientRect();
+      gc.width = Math.max(320, r.width); gc.height = Math.max(260, r.height);
+      const g = gc.getContext('2d'); g.fillStyle = '#0c0e13'; g.fillRect(0, 0, gc.width, gc.height);
+      const pages = getAllPages();
+      pages.forEach((p, i) => {
+        const ang = (Math.PI * 2 * i) / Math.max(1, pages.length);
+        const x = gc.width / 2 + Math.cos(ang) * 140, y = gc.height / 2 + Math.sin(ang) * 100;
+        g.fillStyle = p.pg.id === workspace.activePageId ? '#34d399' : '#38bdf8';
+        g.beginPath(); g.arc(x, y, 12, 0, Math.PI * 2); g.fill();
+        g.fillStyle = '#f1f5f9'; g.font = '12px Inter'; g.textAlign = 'center'; g.fillText(p.pg.title, x, y + 26);
+      });
+    }
+
+    // =========================================================================
+    // 8. LIENZO, TRAZOS, SELECCIONADOR, NOTAS NOTION Y MULTIMEDIA
+    // =========================================================================
+    function saveWorkspacePersist() {
+      syncActivePageToWorkspace();
+      const clean = JSON.parse(JSON.stringify(workspace, (k, v) => (k === 'playingInline' ? false : v)));
+      clean.notebooks.forEach(nb => nb.folders.forEach(fl => fl.pages.forEach(pg => { pg.items = (pg.items || []).filter(it => !it.isBlob); })));
+      idbSave('main_workspace', clean);
+    }
+    function pushHistory() {
+      const snap = JSON.stringify({ strokes: state.strokes, items: state.items });
+      if (state.historyIndex < state.history.length - 1) state.history = state.history.slice(0, state.historyIndex + 1);
+      state.history.push(snap); if (state.history.length > 35) state.history.shift();
+      state.historyIndex = state.history.length - 1;
+      document.getElementById('undoBtn').disabled = state.historyIndex <= 0;
+      document.getElementById('redoBtn').disabled = state.historyIndex >= state.history.length - 1;
+      saveWorkspacePersist(); broadcastSync(false);
+    }
+    function undo() { if (state.historyIndex > 0) { state.historyIndex--; const d = JSON.parse(state.history[state.historyIndex]); state.strokes = d.strokes; state.items = d.items; clearSelection(); renderWorldItems(); renderCanvas(); } }
+    function redo() { if (state.historyIndex < state.history.length - 1) { state.historyIndex++; const d = JSON.parse(state.history[state.historyIndex]); state.strokes = d.strokes; state.items = d.items; clearSelection(); renderWorldItems(); renderCanvas(); } }
+
+    function resizeCanvas() {
+      dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.floor(window.innerWidth * dpr); canvas.height = Math.floor(window.innerHeight * dpr);
+      canvas.style.width = window.innerWidth + 'px'; canvas.style.height = window.innerHeight + 'px'; renderCanvas();
+    }
+    function updateWorldTransform() {
+      const tf = `translate(${state.camera.x}px, ${state.camera.y}px) scale(${state.camera.zoom})`;
+      worldLayer.style.transform = tf; bgWorldLayer.style.transform = tf;
+      document.getElementById('zoomResetBtn').textContent = Math.round(state.camera.zoom * 100) + '%';
+      updateSelectionToolbarPosition();
+    }
+    function drawBackground() {
+      const w = window.innerWidth, h = window.innerHeight;
+      ctx.clearRect(0, 0, w, h); viewport.style.backgroundColor = state.bgColor;
+      if (state.bgPattern === 'none') return;
+      const isLight = state.bgColor === '#f8fafc', col = isLight ? 'rgba(15,23,42,0.14)' : 'rgba(226,232,240,0.09)';
+      const z = state.camera.zoom, tl = screenToWorld(0, 0), br = screenToWorld(w, h);
+      ctx.save(); ctx.translate(state.camera.x, state.camera.y); ctx.scale(z, z);
+      if (state.bgPattern === 'grid') {
+        const s = 40; ctx.strokeStyle = col; ctx.lineWidth = 1 / z; ctx.beginPath();
+        for (let x = Math.floor(tl.x / s) * s; x <= br.x; x += s) { ctx.moveTo(x, tl.y); ctx.lineTo(x, br.y); }
+        for (let y = Math.floor(tl.y / s) * s; y <= br.y; y += s) { ctx.moveTo(tl.x, y); ctx.lineTo(br.x, y); }
+        ctx.stroke();
+      } else if (state.bgPattern === 'ruled') {
+        const s = 38; ctx.strokeStyle = col; ctx.lineWidth = 1 / z; ctx.beginPath();
+        for (let y = Math.floor(tl.y / s) * s; y <= br.y; y += s) { ctx.moveTo(tl.x, y); ctx.lineTo(br.x, y); }
+        ctx.stroke();
+      } else if (state.bgPattern === 'dots') {
+        const s = 36; ctx.fillStyle = isLight ? 'rgba(15,23,42,0.22)' : 'rgba(226,232,240,0.16)';
+        for (let x = Math.floor(tl.x / s) * s; x <= br.x; x += s)
+          for (let y = Math.floor(tl.y / s) * s; y <= br.y; y += s) { ctx.beginPath(); ctx.arc(x, y, Math.max(1.2, 1.5 / z), 0, Math.PI * 2); ctx.fill(); }
+      }
+      ctx.restore();
+    }
+    function drawStroke(tCtx, s, isSel = false) {
+      const pts = s.points; if (!pts?.length) return;
+      tCtx.save(); tCtx.lineCap = 'round'; tCtx.lineJoin = 'round'; tCtx.strokeStyle = s.color; tCtx.globalAlpha = s.tool === 'highlighter' ? 0.35 : 1;
+      for (let i = 1; i < pts.length; i++) {
+        const p0 = pts[i - 1], p1 = pts[i];
+        tCtx.lineWidth = Math.max(0.8, s.width * (s.tool === 'highlighter' ? 4.2 : 0.45 + (((p0.p || 0.5) + (p1.p || 0.5)) / 2) * 1.1));
+        tCtx.beginPath(); tCtx.moveTo(p0.x, p0.y); tCtx.lineTo(p1.x, p1.y); tCtx.stroke();
+      }
+      if (isSel) { tCtx.globalAlpha = 0.55; tCtx.strokeStyle = '#38bdf8'; tCtx.setLineDash([4, 4]); tCtx.lineWidth = s.width + 3; tCtx.beginPath(); tCtx.moveTo(pts[0].x, pts[0].y); pts.forEach(p => tCtx.lineTo(p.x, p.y)); tCtx.stroke(); }
+      tCtx.restore();
+    }
+    function renderCanvas() {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0); drawBackground();
+      ctx.save(); ctx.translate(state.camera.x, state.camera.y); ctx.scale(state.camera.zoom, state.camera.zoom);
+      for (const s of state.strokes) drawStroke(ctx, s, state.selectedStrokeIds.has(s.id));
+      if (currentStroke) drawStroke(ctx, currentStroke, false);
+      if (state.selPath.length > 1) { ctx.strokeStyle = '#38bdf8'; ctx.fillStyle = 'rgba(56,189,248,0.12)'; ctx.beginPath(); ctx.moveTo(state.selPath[0].x, state.selPath[0].y); state.selPath.forEach(p => ctx.lineTo(p.x, p.y)); ctx.closePath(); ctx.fill(); ctx.stroke(); }
+      if (state.selRect) { const r = state.selRect; ctx.strokeStyle = '#38bdf8'; ctx.fillStyle = 'rgba(56,189,248,0.12)'; ctx.fillRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0); ctx.strokeRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0); }
+      ctx.restore(); updateWorldTransform();
+    }
+
+    function shouldDraw(e) { if (state.readOnlyRoom || state.tool === 'hand') return false; return state.palmRejection ? (e.pointerType === 'pen' || e.pointerType === 'mouse') : true; }
+    canvas.addEventListener('pointerdown', (e) => {
+      document.getElementById('slashMenu').classList.add('hidden');
+      canvas.setPointerCapture(e.pointerId); activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (activePointers.size === 2) {
+        isDrawing = false; currentStroke = null; isPanning = false;
+        const pts = Array.from(activePointers.values());
+        pinchStart = { dist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y), midX: (pts[0].x + pts[1].x) / 2, midY: (pts[0].y + pts[1].y) / 2, camX: state.camera.x, camY: state.camera.y, zoom: state.camera.zoom };
+        return;
+      }
+      if (e.button === 1 || e.button === 2 || !shouldDraw(e)) { isPanning = true; panStart = { x: e.clientX, y: e.clientY, camX: state.camera.x, camY: state.camera.y }; return; }
+      const pt = screenToWorld(e.clientX, e.clientY);
+      if (state.tool === 'note') { createNoteAt(pt.x, pt.y, '', true); return; }
+      if (state.tool === 'select-lasso' || state.tool === 'select-rect') { clearSelection(); isDrawing = true; if (state.tool === 'select-lasso') state.selPath = [pt]; else state.selRect = { x0: pt.x, y0: pt.y, x1: pt.x, y1: pt.y }; renderCanvas(); return; }
+      if (state.tool === 'eraser') { isDrawing = true; eraseStrokeAt(pt); return; }
+      clearSelection(); isDrawing = true;
+      currentStroke = { id: uid(), tool: state.tool, color: state.color, width: state.strokeWidth, points: [{ x: pt.x, y: pt.y, p: e.pressure || 0.5 }] };
+      renderCanvas();
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      if (!activePointers.has(e.pointerId)) return; activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (activePointers.size === 2 && pinchStart) {
+        const pts = Array.from(activePointers.values()), dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        const midX = (pts[0].x + pts[1].x) / 2, midY = (pts[0].y + pts[1].y) / 2;
+        const nz = Math.min(8, Math.max(0.15, pinchStart.zoom * (dist / (pinchStart.dist || 1))));
+        state.camera.zoom = nz; state.camera.x = midX - ((pinchStart.midX - pinchStart.camX) / pinchStart.zoom) * nz; state.camera.y = midY - ((pinchStart.midY - pinchStart.camY) / pinchStart.zoom) * nz; renderCanvas(); return;
+      }
+      if (isPanning) { state.camera.x = panStart.camX + (e.clientX - panStart.x); state.camera.y = panStart.camY + (e.clientY - panStart.y); renderCanvas(); return; }
+      if (!isDrawing) return;
+      const pt = screenToWorld(e.clientX, e.clientY);
+      if (state.tool === 'select-lasso') { state.selPath.push(pt); renderCanvas(); return; }
+      if (state.tool === 'select-rect' && state.selRect) { state.selRect.x1 = pt.x; state.selRect.y1 = pt.y; renderCanvas(); return; }
+      if (state.tool === 'eraser') { eraseStrokeAt(pt); return; }
+      if (currentStroke) { currentStroke.points.push({ x: pt.x, y: pt.y, p: e.pressure || 0.5 }); renderCanvas(); }
+    });
+    function endPtr(e) {
+      activePointers.delete(e.pointerId); if (activePointers.size < 2) pinchStart = null;
+      if (isPanning) { isPanning = false; broadcastSync(true); }
+      if (isDrawing) {
+        isDrawing = false;
+        if (state.tool === 'select-lasso') finalizeLassoSelection();
+        else if (state.tool === 'select-rect') finalizeRectSelection();
+        else if (currentStroke) { state.strokes.push(currentStroke); currentStroke = null; pushHistory(); renderCanvas(); }
+        else if (state.tool === 'eraser') pushHistory();
+      }
+    }
+    canvas.addEventListener('pointerup', endPtr); canvas.addEventListener('pointercancel', endPtr);
+    canvas.addEventListener('contextmenu', e => e.preventDefault());
+    viewport.addEventListener('wheel', (e) => { if (e.target.closest('.world-item')) return; e.preventDefault(); zoomAt(e.clientX, e.clientY, state.camera.zoom * (e.deltaY < 0 ? 1.1 : 0.9)); }, { passive: false });
+    function zoomAt(sx, sy, nz) { nz = Math.min(8, Math.max(0.15, nz)); const wx = (sx - state.camera.x) / state.camera.zoom, wy = (sy - state.camera.y) / state.camera.zoom; state.camera.zoom = nz; state.camera.x = sx - wx * nz; state.camera.y = sy - wy * nz; renderCanvas(); }
+    function eraseStrokeAt(pt) { const r = 14 / state.camera.zoom, n = state.strokes.length; state.strokes = state.strokes.filter(s => !s.points.some(p => Math.hypot(p.x - pt.x, p.y - pt.y) < r + s.width)); if (state.strokes.length !== n) renderCanvas(); }
+
+    function pointInPoly(pt, poly) { let inside = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const xi = poly[i].x, yi = poly[i].y, xj = poly[j].x, yj = poly[j].y; if (((yi > pt.y) !== (yj > pt.y)) && (pt.x < (xj - xi) * (pt.y - yi) / ((yj - yi) || 1e-9) + xi)) inside = !inside; } return inside; }
+    function finalizeLassoSelection() { const poly = state.selPath; state.selPath = []; if (poly.length < 3) return; state.selectedStrokeIds.clear(); state.selectedItemIds.clear(); state.strokes.forEach(s => { if (s.points.some(p => pointInPoly(p, poly))) state.selectedStrokeIds.add(s.id); }); state.items.forEach(it => { if (!it.locked && pointInPoly({ x: it.x + (it.w || 160) / 2, y: it.y + (it.h || 80) / 2 }, poly)) state.selectedItemIds.add(it.id); }); renderWorldItems(); renderCanvas(); }
+    function finalizeRectSelection() { const r = state.selRect; state.selRect = null; if (!r) return; const minX = Math.min(r.x0, r.x1), maxX = Math.max(r.x0, r.x1), minY = Math.min(r.y0, r.y1), maxY = Math.max(r.y0, r.y1); state.selectedStrokeIds.clear(); state.selectedItemIds.clear(); state.strokes.forEach(s => { if (s.points.some(p => p.x >= minX && p.x <= maxX && p.y >= minY && p.y <= maxY)) state.selectedStrokeIds.add(s.id); }); state.items.forEach(it => { if (!it.locked && it.x <= maxX && it.x + (it.w || 160) >= minX && it.y <= maxY && it.y + (it.h || 80) >= minY) state.selectedItemIds.add(it.id); }); renderWorldItems(); renderCanvas(); }
+    function clearSelection() { state.selectedStrokeIds.clear(); state.selectedItemIds.clear(); document.getElementById('selectionToolbar').classList.add('hidden'); document.getElementById('selectionToolbar').classList.remove('flex'); renderWorldItems(); }
+    function getSelectionBounds() {
+      if (!state.selectedStrokeIds.size && !state.selectedItemIds.size) return null;
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      state.strokes.forEach(s => { if (state.selectedStrokeIds.has(s.id)) s.points.forEach(p => { minX = Math.min(minX, p.x); minY = Math.min(minY, p.y); maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y); }); });
+      state.items.forEach(it => { if (state.selectedItemIds.has(it.id)) { minX = Math.min(minX, it.x); minY = Math.min(minY, it.y); maxX = Math.max(maxX, it.x + (it.w || 180)); maxY = Math.max(maxY, it.y + (it.h || 90)); } });
+      return isFinite(minX) ? { minX, minY, maxX, maxY } : null;
+    }
+    function updateSelectionToolbarPosition() {
+      const tb = document.getElementById('selectionToolbar'), total = state.selectedStrokeIds.size + state.selectedItemIds.size;
+      if (!total) { tb.classList.add('hidden'); tb.classList.remove('flex'); return; }
+      const bbox = getSelectionBounds(); if (!bbox) return;
+      document.getElementById('selectionCount').textContent = `${total} sel.`; tb.classList.remove('hidden'); tb.classList.add('flex');
+      const tc = worldToScreen((bbox.minX + bbox.maxX) / 2, bbox.minY);
+      tb.style.left = Math.max(10, Math.min(window.innerWidth - 460, tc.x - 210)) + 'px';
+      tb.style.top = Math.max(66, Math.min(window.innerHeight - 85, tc.y - 58)) + 'px';
+    }
+    document.getElementById('selDeleteBtn').onclick = () => { state.strokes = state.strokes.filter(s => !state.selectedStrokeIds.has(s.id)); state.items = state.items.filter(it => !state.selectedItemIds.has(it.id)); clearSelection(); pushHistory(); renderCanvas(); };
+    document.getElementById('selLockBtn').onclick = () => { state.items.forEach(it => { if (state.selectedItemIds.has(it.id)) it.locked = !it.locked; }); clearSelection(); renderWorldItems(); pushHistory(); };
+    document.getElementById('selDupBtn').onclick = () => {
+      state.items.filter(it => state.selectedItemIds.has(it.id)).forEach(it => { const c = JSON.parse(JSON.stringify(it)); c.id = uid(); c.x += 28; c.y += 28; state.items.push(c); });
+      clearSelection(); pushHistory(); renderWorldItems();
+    };
+    document.getElementById('selColorInput').oninput = (e) => { state.strokes.forEach(s => { if (state.selectedStrokeIds.has(s.id)) s.color = e.target.value; }); renderCanvas(); };
+    document.getElementById('selCaptureBtn').onclick = async () => {
+      const bbox = getSelectionBounds(); if (!bbox) return;
+      const { canvas: off } = await renderRegionToCanvas(bbox, state.strokes.filter(s => state.selectedStrokeIds.has(s.id)), state.items.filter(i => state.selectedItemIds.has(i.id)), state.bgColor, false, true);
+      state.lastCaptureDataUrl = off.toDataURL('image/png'); document.getElementById('capturePreviewImg').src = state.lastCaptureDataUrl; openModal('captureModal');
+    };
+    document.getElementById('selAiTranslateBtn').onclick = async () => {
+      const bbox = getSelectionBounds(); if (!bbox) return;
+      const { canvas: off } = await renderRegionToCanvas(bbox, state.strokes.filter(s => state.selectedStrokeIds.has(s.id)), state.items.filter(i => state.selectedItemIds.has(i.id)), '#ffffff', true, true);
+      sendAiPrompt('Lee o traduce el texto/imagen seleccionada. Dame la traducción natural al español, corrige errores si los hay, y lista los chunks clave con su transcripción IPA.', false, off.toDataURL('image/png').split(',')[1]);
+    };
+
+    // =========================================================================
+    // 9. MARKDOWN / NOTION / RENDER DE OBJETOS
+    // =========================================================================
+    function renderMarkdownRich(md) {
+      let raw = (md || '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const lines = raw.split('\n');
+      let out = '';
+      lines.forEach(line => {
+        if (/^# (.+)/.test(line)) out += `<h1>${line.slice(2)}</h1>`;
+        else if (/^## (.+)/.test(line)) out += `<h2>${line.slice(3)}</h2>`;
+        else if (/^### (.+)/.test(line)) out += `<div class="font-bold text-sky-300 mt-1">${line.slice(4)}</div>`;
+        else if (/^&gt;\s*(.+)/.test(line)) out += `<div class="callout">${line.replace(/^&gt;\s*/, '')}</div>`;
+        else if (/^- (.+)/.test(line)) out += `<div class="pl-3">• ${line.slice(2)}</div>`;
+        else if (!line.trim()) out += '<div class="h-1.5"></div>';
+        else out += `<div>${line}</div>`;
+      });
+      return out
+        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/\*([^*]+)\*/g, '<em>$1</em>')
+        .replace(/`([^`]+)`/g, '<code class="px-1 py-0.5 rounded bg-black/40 text-cyan-300 text-[0.9em]">$1</code>')
+        .replace(/\[\[([^\]]+)\]\]/g, (_, lk) => `<span class="wikilink-pill" data-wikilink="${lk}">🔗 ${lk}</span>`)
+        .replace(/(^|[\s>])#([a-zA-ZáéíóúÁÉÍÓÚñÑ0-9_-]+)/g, (_, pre, tg) => `${pre}<span class="tag-pill">#${tg}</span>`);
+    }
+
+    function addWorldItem(item) { state.items.push(item); renderWorldItems(); pushHistory(); }
+    function createNoteAt(wx, wy, text = '', startEditing = false) {
+      const id = uid(), { links, tags } = extractLinksAndTags(text);
+      addWorldItem({ id, type: 'note', title: 'Nota', x: wx, y: wy, w: 300, h: 165, markdown: text, links, tags, fontSize: 14, textColor: '#f1f5f9', bgColor: '#181c26', bgTransparent: false, editing: startEditing });
+      return id;
+    }
+
+    function renderWorldItems() {
+      const keepIds = new Set();
+      state.items.forEach(it => { if (it.type === 'video' && it.youtubeId && it.playingInline) keepIds.add(it.id); });
+      [worldLayer, bgWorldLayer].forEach(layer => Array.from(layer.children).forEach(ch => { if (!keepIds.has(ch.getAttribute('data-item-id'))) ch.remove(); }));
+
+      for (const item of state.items) {
+        if (keepIds.has(item.id)) continue;
+        const div = document.createElement('div');
+        div.setAttribute('data-item-id', item.id);
+        div.className = `world-item ${state.selectedItemIds.has(item.id) ? 'selected' : ''} ${item.locked ? 'locked' : ''}`;
+        div.style.left = item.x + 'px'; div.style.top = item.y + 'px';
+        if (item.w) div.style.width = item.w + 'px';
+        if (item.h && item.type !== 'audio' && item.type !== 'link') div.style.height = item.h + 'px';
+
+        if (!item.locked) {
+          const bar = document.createElement('div');
+          bar.className = 'world-item-bar absolute -top-8 left-0 right-0 flex items-center justify-between bg-slate-900/95 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-slate-300 shadow-lg z-20';
+          bar.innerHTML = `<span class="drag-handle cursor-move truncate"><i class="fa-solid fa-grip-vertical text-slate-500 mr-1"></i>${item.title || item.type}</span>
+            <div class="flex gap-1"><button class="lock-btn hover:text-amber-300 px-1"><i class="fa-solid fa-lock"></i></button><button class="del-btn hover:text-rose-400 px-1"><i class="fa-solid fa-trash"></i></button></div>`;
+          div.appendChild(bar);
+          bar.querySelector('.del-btn').onclick = (e) => { e.stopPropagation(); state.items = state.items.filter(x => x.id !== item.id); renderWorldItems(); pushHistory(); };
+          bar.querySelector('.lock-btn').onclick = (e) => { e.stopPropagation(); item.locked = true; renderWorldItems(); pushHistory(); };
+          bar.querySelector('.drag-handle').addEventListener('pointerdown', (e) => {
+            e.stopPropagation(); const sx = e.clientX, sy = e.clientY, ox = item.x, oy = item.y;
+            const mv = (ev) => { item.x = ox + (ev.clientX - sx) / state.camera.zoom; item.y = oy + (ev.clientY - sy) / state.camera.zoom; div.style.left = item.x + 'px'; div.style.top = item.y + 'px'; };
+            const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); pushHistory(); };
+            window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
+          });
+        }
+
+        if (item.type === 'note') {
+          const wrap = document.createElement('div');
+          wrap.className = 'w-full h-full rounded-xl p-2.5 flex flex-col border shadow-xl overflow-hidden';
+          wrap.style.backgroundColor = item.bgTransparent ? 'transparent' : (item.bgColor || '#181c26');
+          wrap.style.borderColor = 'rgba(255,255,255,0.14)';
+          const fmt = document.createElement('div');
+          fmt.className = 'world-item-bar flex items-center gap-1 mb-1 pb-1 border-b border-white/10 text-[10px] shrink-0';
+          fmt.innerHTML = `<button class="f-mode px-1.5 py-0.5 rounded bg-violet-600 text-white font-semibold">${item.editing ? '👁 Vista' : '✏️ Editar'}</button>
+            <button class="f-say px-1.5 py-0.5 rounded bg-sky-700 text-white" title="Leer en inglés"><i class="fa-solid fa-volume-high"></i></button>
+            <button class="f-trans px-1.5 py-0.5 rounded bg-black/30 text-white">⊘</button>`;
+          wrap.appendChild(fmt);
+          if (item.editing) {
+            const ta = document.createElement('textarea');
+            ta.value = item.markdown || ''; ta.className = 'w-full flex-1 bg-transparent resize-none focus:outline-none font-mono thin-scroll';
+            ta.style.fontSize = (item.fontSize || 14) + 'px'; ta.style.color = item.textColor || '#f1f5f9';
+            ta.oninput = () => { item.markdown = ta.value; Object.assign(item, extractLinksAndTags(ta.value)); };
+            ta.addEventListener('pointerdown', e => e.stopPropagation());
+            wrap.appendChild(ta);
+          } else {
+            const view = document.createElement('div');
+            view.className = 'notion-render flex-1 overflow-y-auto thin-scroll leading-snug';
+            view.style.fontSize = (item.fontSize || 14) + 'px'; view.style.color = item.textColor || '#f1f5f9';
+            view.innerHTML = renderMarkdownRich(item.markdown || '_Doble clic para editar..._');
+            view.ondblclick = (e) => { e.stopPropagation(); item.editing = true; renderWorldItems(); };
+            view.addEventListener('pointerdown', e => e.stopPropagation());
+            view.querySelectorAll('.wikilink-pill').forEach(p => p.onclick = (e) => { e.stopPropagation(); navigateToWikilink(p.getAttribute('data-wikilink')); });
+            wrap.appendChild(view);
+          }
+          fmt.querySelector('.f-mode').onclick = (e) => { e.stopPropagation(); item.editing = !item.editing; renderWorldItems(); pushHistory(); };
+          fmt.querySelector('.f-say').onclick = (e) => { e.stopPropagation(); speakEnglish((item.markdown || '').replace(/[#*`]/g, '')); };
+          fmt.querySelector('.f-trans').onclick = (e) => { e.stopPropagation(); item.bgTransparent = !item.bgTransparent; renderWorldItems(); pushHistory(); };
+          div.appendChild(wrap);
+        } else if (item.type === 'link') {
+          const card = document.createElement('div');
+          card.className = 'p-3 rounded-xl border border-sky-500/40 bg-slate-800 shadow-xl flex flex-col gap-2';
+          card.innerHTML = `<div class="text-sm font-bold text-white truncate">${item.title || item.url}</div><a href="${item.url}" target="_blank" class="py-1.5 rounded-lg bg-sky-600 text-white text-xs font-semibold text-center">Abrir enlace ↗</a>`;
+          div.appendChild(card);
+        } else if (item.type === 'video' && item.youtubeId) {
+          const ytUrl = `https://www.youtube.com/watch?v=${item.youtubeId}`;
+          const embedUrl = `https://www.youtube-nocookie.com/embed/${item.youtubeId}?rel=0&modestbranding=1`;
+          const ytWrap = document.createElement('div');
+          ytWrap.className = 'w-full h-full rounded-xl bg-slate-950 border border-slate-700 shadow-2xl flex flex-col overflow-hidden';
+          ytWrap.innerHTML = `<div class="px-2.5 py-1 bg-slate-900 border-b border-slate-800 flex items-center justify-between text-[11px]"><span class="text-red-400 font-semibold"><i class="fa-brands fa-youtube mr-1"></i>YouTube</span><div class="flex gap-1"><button class="yt-here px-2 py-0.5 rounded bg-slate-800 text-slate-200">${item.playingInline ? '⏹' : '▶ Aquí'}</button><button class="yt-pop px-2 py-0.5 rounded bg-sky-700 text-white">⧉</button></div></div>
+            <div class="flex-1 bg-black flex items-center justify-center overflow-hidden">${item.playingInline ? `<iframe src="${embedUrl}" class="w-full h-full border-0" allow="encrypted-media; picture-in-picture" allowfullscreen></iframe>` : `<img src="https://img.youtube.com/vi/${item.youtubeId}/hqdefault.jpg" class="w-full h-full object-cover opacity-80" />`}</div>`;
+          ytWrap.addEventListener('pointerdown', e => e.stopPropagation());
+          ytWrap.querySelector('.yt-here').onclick = () => { if (location.protocol === 'file:') window.open(ytUrl, '_blank'); else { item.playingInline = !item.playingInline; renderWorldItems(); } };
+          ytWrap.querySelector('.yt-pop').onclick = () => window.open(ytUrl, '_blank', 'width=854,height=520');
+          div.appendChild(ytWrap);
+        } else if (item.type === 'video') {
+          const v = document.createElement('video'); v.src = item.src; v.controls = true; v.className = 'w-full h-full rounded-xl bg-black'; div.appendChild(v);
+        } else if (item.type === 'audio') {
+          const c = document.createElement('div'); c.className = 'p-3 rounded-xl bg-slate-900 border border-emerald-500/40'; c.innerHTML = `<div class="text-xs font-semibold text-emerald-300 mb-1">${item.title}</div><audio src="${item.src}" controls class="w-full h-8"></audio>`; div.appendChild(c);
+        } else if (item.type === 'image') {
+          const img = document.createElement('img'); img.src = item.src; img.draggable = false; img.className = 'w-full h-full object-contain rounded-xl'; div.appendChild(img);
+        }
+
+        if (!item.locked && item.type !== 'audio') {
+          const rz = document.createElement('div'); rz.className = 'resize-handle'; rz.innerHTML = '<i class="fa-solid fa-up-right-and-down-left-from-center text-[9px] text-slate-950"></i>';
+          div.appendChild(rz);
+          rz.addEventListener('pointerdown', (e) => {
+            e.stopPropagation(); rz.setPointerCapture(e.pointerId);
+            const sx = e.clientX, sy = e.clientY, sw = div.offsetWidth, sh = div.offsetHeight;
+            const mv = (ev) => { item.w = Math.max(90, sw + (ev.clientX - sx) / state.camera.zoom); item.h = Math.max(60, sh + (ev.clientY - sy) / state.camera.zoom); div.style.width = item.w + 'px'; div.style.height = item.h + 'px'; };
+            const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); pushHistory(); };
+            window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
+          });
+        }
+        (item.locked ? bgWorldLayer : worldLayer).appendChild(div);
+      }
+    }
+
+    // =========================================================================
+    // 10. TUTOR IA "LINGUABOT" (TRADUCCIÓN, ERRORES, VOZ, TTS)
+    // =========================================================================
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    let activeRec = null, ttsEnabled = false;
+    function toggleAiDrawer(force) { const d = document.getElementById('aiDrawer'); d.classList.toggle('translate-x-[115%]', !(typeof force === 'boolean' ? force : d.classList.contains('translate-x-[115%]'))); }
+    document.getElementById('toggleAiDrawerBtn').onclick = () => toggleAiDrawer();
+    document.getElementById('aiTtsBtn').onclick = (e) => { ttsEnabled = !ttsEnabled; e.currentTarget.innerHTML = ttsEnabled ? '<i class="fa-solid fa-volume-high text-emerald-400"></i>' : '<i class="fa-solid fa-volume-xmark"></i>'; };
+
+    function appendAiMsg(role, text) {
+      const box = document.getElementById('aiChatMessages');
+      const div = document.createElement('div');
+      div.className = role === 'user' ? 'p-2.5 rounded-xl bg-sky-600/25 border border-sky-500/40 text-sky-100 ml-6' : 'p-3 rounded-xl bg-slate-800/90 border border-slate-700 text-slate-100 mr-2 space-y-2 notion-render';
+      div.innerHTML = `<div>${role === 'ai' ? renderMarkdownRich(text) : text}</div>`;
+      if (role === 'ai') {
+        const b = document.createElement('button'); b.className = 'px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[10px] font-semibold'; b.textContent = '📌 Insertar como nota';
+        b.onclick = () => { const c = screenToWorld(window.innerWidth / 2, window.innerHeight / 2); createNoteAt(c.x - 160, c.y - 90, text); };
+        div.appendChild(b);
+      }
+      box.appendChild(div); box.scrollTop = box.scrollHeight;
+    }
+
+    async function sendAiPrompt(promptText, includeBoard = false, customB64 = null) {
+      toggleAiDrawer(true); appendAiMsg('user', promptText);
+      const parts = [{ text: promptText }];
+      if (customB64) parts.push({ inlineData: { mimeType: 'image/png', data: customB64 } });
+      else if (includeBoard) parts.push({ inlineData: { mimeType: 'image/png', data: canvas.toDataURL('image/png').split(',')[1] } });
+      try {
+        document.getElementById('aiStatus').textContent = 'Analizando...';
+        const reply = await callGemini(parts, 'Eres LinguaBot, un tutor experto en enseñanza de inglés para hispanohablantes. Ayuda a traducir de forma natural (evitando traducciones literales), corregir errores gramaticales/sintácticos, analizar morfología (-ed, -ing, -s) y dar transcripciones fonéticas IPA exactas en /.../. Responde de forma clara y concisa.');
+        appendAiMsg('ai', reply);
+        if (ttsEnabled) speakEnglish(reply.replace(/[#*`]/g, ''), 'en-US');
+      } catch (e) { appendAiMsg('ai', 'Error al conectar con IA. Revisa tu Gemini API Key en ⚙️.'); }
+      finally { document.getElementById('aiStatus').textContent = 'Traducción • Corrección • IPA'; }
+    }
+    document.getElementById('aiSendBtn').onclick = () => { const inp = document.getElementById('aiChatInput'), t = inp.value.trim(); if (!t) return; inp.value = ''; sendAiPrompt(t, document.getElementById('autoVisionChk').checked); };
+    document.getElementById('aiVisionBtn').onclick = () => sendAiPrompt('Revisa lo que hay escrito en mi pizarra. Si está en inglés, corrige errores y da IPA.', true);
+    document.querySelectorAll('.ai-quick-btn').forEach(b => b.onclick = () => { const inp = document.getElementById('aiChatInput'); inp.value = b.getAttribute('data-ai-quick'); inp.focus(); });
+
+    function startSpeech(onResult, onEnd) {
+      if (!SpeechRec) { showToast('Tu navegador no soporta dictado.', 'error'); return; }
+      if (activeRec) { activeRec.stop(); activeRec = null; return; }
+      const rec = new SpeechRec(); rec.lang = document.getElementById('voiceLangSelect').value; rec.continuous = true; rec.interimResults = true;
+      rec.onresult = (e) => { let f = '', i = ''; for (let k = e.resultIndex; k < e.results.length; k++) { if (e.results[k].isFinal) f += e.results[k][0].transcript + ' '; else i += e.results[k][0].transcript; } onResult(f, i); };
+      rec.onend = () => { activeRec = null; onEnd(); }; rec.start(); activeRec = rec;
+    }
+    document.getElementById('globalMicBtn').onclick = () => {
+      const btn = document.getElementById('globalMicBtn'); if (activeRec) { activeRec.stop(); return; }
+      const c = screenToWorld(window.innerWidth / 2, window.innerHeight / 2), id = createNoteAt(c.x - 150, c.y - 70, '', true), it = state.items.find(x => x.id === id);
+      let base = ''; btn.classList.add('mic-recording');
+      startSpeech((f, i) => { base += f; if (it) it.markdown = (base + i).trim(); }, () => { btn.classList.remove('mic-recording'); renderWorldItems(); pushHistory(); });
+    };
+    document.getElementById('aiMicBtn').onclick = () => {
+      const btn = document.getElementById('aiMicBtn'), inp = document.getElementById('aiChatInput');
+      if (activeRec) { activeRec.stop(); return; } btn.classList.add('mic-recording'); let base = inp.value;
+      startSpeech((f, i) => { base += f; inp.value = (base + i).trim(); }, () => btn.classList.remove('mic-recording'));
+    };
+
+    // =========================================================================
+    // 11. CAPTURA, EXPORTAR/IMPORTAR PDF, MULTIMEDIA Y EVENTOS
+    // =========================================================================
+    async function renderRegionToCanvas(bbox, strokesList, itemsList, bgColor, useWhite = false, includeDom = false) {
+      const pad = 24, ww = Math.max(120, bbox.maxX - bbox.minX + pad * 2), wh = Math.max(80, bbox.maxY - bbox.minY + pad * 2);
+      const sc = Math.min(2, 2200 / Math.max(ww, wh));
+      const off = document.createElement('canvas'); off.width = Math.ceil(ww * sc); off.height = Math.ceil(wh * sc);
+      const octx = off.getContext('2d'); octx.fillStyle = useWhite ? '#ffffff' : bgColor; octx.fillRect(0, 0, off.width, off.height);
+      octx.save(); octx.scale(sc, sc); octx.translate(-bbox.minX + pad, -bbox.minY + pad);
+      for (const it of itemsList) if (it.type === 'image') await new Promise(r => { const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => { octx.drawImage(im, it.x, it.y, it.w || 300, it.h || 220); r(); }; im.onerror = r; im.src = it.src; });
+      for (const s of strokesList) drawStroke(octx, s, false);
+      octx.restore();
+      if (includeDom && window.html2canvas) {
+        for (const it of itemsList) if (['note', 'link', 'video'].includes(it.type)) {
+          const el = document.querySelector(`[data-item-id="${it.id}"]`); if (!el) continue;
+          try { const snap = await html2canvas(el, { backgroundColor: null, scale: sc, useCORS: true, logging: false }); octx.drawImage(snap, (it.x - bbox.minX + pad) * sc, (it.y - bbox.minY + pad) * sc, (el.offsetWidth || 220) * sc, (el.offsetHeight || 90) * sc); } catch (e) {}
+        }
+      }
+      return { canvas: off, ww, wh, pad };
+    }
+    document.getElementById('captureInsertBtn').onclick = () => { const c = screenToWorld(window.innerWidth / 2, window.innerHeight / 2); addWorldItem({ id: uid(), type: 'image', title: 'Captura', src: state.lastCaptureDataUrl, x: c.x - 160, y: c.y - 110, w: 320, h: 220 }); closeModal('captureModal'); };
+    document.getElementById('captureDownloadBtn').onclick = () => { const a = document.createElement('a'); a.href = state.lastCaptureDataUrl; a.download = 'captura_ingles.png'; a.click(); closeModal('captureModal'); };
+
+    document.getElementById('exportPdfBtn').onclick = () => openModal('pdfExportModal');
+    document.getElementById('confirmPdfExportBtn').onclick = async () => {
+      closeModal('pdfExportModal');
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      state.strokes.forEach(s => s.points.forEach(p => { minX = Math.min(minX, p.x); minY = Math.min(minY, p.y); maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y); }));
+      state.items.forEach(it => { minX = Math.min(minX, it.x); minY = Math.min(minY, it.y); maxX = Math.max(maxX, it.x + (it.w || 240)); maxY = Math.max(maxY, it.y + (it.h || 110)); });
+      if (!isFinite(minX)) { showToast('Lienzo vacío.', 'error'); return; }
+      const { canvas: off, ww, wh } = await renderRegionToCanvas({ minX, minY, maxX, maxY }, state.strokes, state.items, state.bgColor, document.querySelector('input[name="pdfBgMode"]:checked').value === 'white', true);
+      const pdf = new window.jspdf.jsPDF({ orientation: ww >= wh ? 'l' : 'p', unit: 'px', format: [ww, wh] });
+      pdf.addImage(off.toDataURL('image/png'), 'PNG', 0, 0, ww, wh);
+      pdf.save(`englishboard_${new Date().toISOString().slice(0, 10)}.pdf`);
+    };
+
+    function extractYouTubeId(input) { const m = (input || '').match(/(?:youtube\.com\/(?:watch\?.*v=|embed\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/); return m ? m[1] : null; }
+    document.getElementById('openLinkModalBtn').onclick = () => openModal('linkModal');
+    document.getElementById('confirmLinkBtn').onclick = () => { let u = document.getElementById('linkUrlInput').value.trim(); if (!u) return; if (!/^https?:\/\//i.test(u)) u = 'https://' + u; const c = screenToWorld(window.innerWidth / 2, window.innerHeight / 2); addWorldItem({ id: uid(), type: 'link', title: document.getElementById('linkTitleInput').value.trim() || 'Enlace', url: u, x: c.x - 140, y: c.y - 40, w: 280 }); closeModal('linkModal'); };
+    document.getElementById('openYoutubeModalBtn').onclick = () => { togglePanel('mediaPanel'); openModal('youtubeModal'); };
+    document.getElementById('confirmYoutubeBtn').onclick = () => { const id = extractYouTubeId(document.getElementById('youtubeUrlInput').value); if (!id) return; const c = screenToWorld(window.innerWidth / 2, window.innerHeight / 2); addWorldItem({ id: uid(), type: 'video', title: 'YouTube', youtubeId: id, x: c.x - 240, y: c.y - 150, w: 480, h: 300 }); closeModal('youtubeModal'); };
+
+    function handleFileUpload(file) {
+      if (!file) return;
+      if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) { loadPdfForImport(file); return; }
+      const c = screenToWorld(window.innerWidth / 2, window.innerHeight / 2);
+      if (file.type.startsWith('image/')) { const r = new FileReader(); r.onload = e => addWorldItem({ id: uid(), type: 'image', title: file.name, src: e.target.result, x: c.x - 160, y: c.y - 120, w: 340, h: 250 }); r.readAsDataURL(file); }
+      else if (file.type.startsWith('video/')) addWorldItem({ id: uid(), type: 'video', title: file.name, src: URL.createObjectURL(file), isBlob: true, x: c.x - 200, y: c.y - 130, w: 400, h: 250 });
+      else if (file.type.startsWith('audio/')) addWorldItem({ id: uid(), type: 'audio', title: file.name, src: URL.createObjectURL(file), isBlob: true, x: c.x - 150, y: c.y - 45, w: 300 });
+    }
+    document.getElementById('imageFileInput').onchange = e => { Array.from(e.target.files).forEach(handleFileUpload); togglePanel('mediaPanel'); };
+    document.getElementById('videoFileInput').onchange = e => { handleFileUpload(e.target.files[0]); togglePanel('mediaPanel'); };
+    document.getElementById('audioFileInput').onchange = e => { handleFileUpload(e.target.files[0]); togglePanel('mediaPanel'); };
+    document.getElementById('importPdfBtn').onclick = () => document.getElementById('pdfFileInput').click();
+    document.getElementById('pdfFileInput').onchange = e => { if (e.target.files[0]) loadPdfForImport(e.target.files[0]); e.target.value = ''; };
+
+    async function loadPdfForImport(file) {
+      const doc = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+      state.pendingPdfDoc = { doc, name: file.name };
+      document.getElementById('pdfImportInfo').textContent = `${file.name} — ${doc.numPages} página(s)`;
+      document.getElementById('pdfPageRange').value = `1-${Math.min(doc.numPages, 10)}`;
+      openModal('pdfImportModal');
+    }
+    document.getElementById('confirmPdfImportBtn').onclick = async () => {
+      if (!state.pendingPdfDoc) return;
+      const { doc, name } = state.pendingPdfDoc, rangeStr = document.getElementById('pdfPageRange').value.trim();
+      let pages = [];
+      if (!rangeStr) pages = Array.from({ length: doc.numPages }, (_, i) => i + 1);
+      else rangeStr.split(',').forEach(p => { const m = p.trim().match(/^(\d+)(?:-(\d+))?$/); if (m) for (let i = +m[1]; i <= (+m[2] || +m[1]); i++) if (i >= 1 && i <= doc.numPages) pages.push(i); });
+      const lock = document.getElementById('pdfLockCheckbox').checked, layout = document.querySelector('input[name="pdfLayout"]:checked').value;
+      const c = screenToWorld(window.innerWidth / 2, window.innerHeight / 2); let cx = c.x - 320, cy = c.y - 220;
+      document.getElementById('pdfImportProgress').classList.remove('hidden');
+      for (let i = 0; i < pages.length; i++) {
+        document.getElementById('pdfProgressBar').style.width = `${Math.round(((i + 1) / pages.length) * 100)}%`;
+        const page = await doc.getPage(pages[i]), vp = page.getViewport({ scale: 1.6 });
+        const off = document.createElement('canvas'); off.width = vp.width; off.height = vp.height;
+        await page.render({ canvasContext: off.getContext('2d'), viewport: vp }).promise;
+        const tw = 640, th = Math.round((vp.height / vp.width) * tw);
+        state.items.push({ id: uid(), type: 'image', title: `${name} P${pages[i]}`, src: off.toDataURL('image/jpeg', 0.88), x: cx, y: cy, w: tw, h: th, locked: lock });
+        if (layout === 'vertical') cy += th + 32; else cx += tw + 32;
+      }
+      closeModal('pdfImportModal'); renderWorldItems(); pushHistory();
+    };
+    document.getElementById('toggleLockPagesBtn').onclick = () => {
+      const hasL = state.items.some(i => i.locked);
+      state.items.forEach(i => { if (hasL) i.locked = false; else if (i.type === 'image') i.locked = true; });
+      document.getElementById('lockPagesIcon').className = hasL ? 'fa-solid fa-lock-open text-sky-400 text-xs' : 'fa-solid fa-lock text-amber-300 text-xs';
+      renderWorldItems(); pushHistory();
+    };
+
+    document.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => { state.tool = b.getAttribute('data-tool'); document.querySelectorAll('[data-tool]').forEach(x => x.classList.remove('active')); b.classList.add('active'); });
+    document.querySelectorAll('.color-swatch').forEach(b => b.onclick = () => { state.color = b.getAttribute('data-color'); document.getElementById('strokeDot').style.background = state.color; });
+    document.getElementById('customColorInput').oninput = e => { state.color = e.target.value; document.getElementById('strokeDot').style.background = state.color; };
+    document.getElementById('strokeWidthInput').oninput = e => { state.strokeWidth = +e.target.value; };
+    document.getElementById('palmRejectionBtn').onclick = () => { state.palmRejection = !state.palmRejection; showToast(state.palmRejection ? 'Solo S Pen activo' : 'Táctil activo', 'info'); };
+    document.getElementById('toggleMediaBtn').onclick = () => togglePanel('mediaPanel');
+    document.getElementById('toggleBgBtn').onclick = () => togglePanel('bgPanel');
+    document.querySelectorAll('.bg-color-btn').forEach(b => b.onclick = () => { state.bgColor = b.getAttribute('data-bg-color'); renderCanvas(); pushHistory(); });
+    document.querySelectorAll('.bg-pattern-btn').forEach(b => b.onclick = () => { state.bgPattern = b.getAttribute('data-bg-pattern'); renderCanvas(); pushHistory(); });
+    document.getElementById('zoomInBtn').onclick = () => zoomAt(window.innerWidth / 2, window.innerHeight / 2, state.camera.zoom * 1.2);
+    document.getElementById('zoomOutBtn').onclick = () => zoomAt(window.innerWidth / 2, window.innerHeight / 2, state.camera.zoom * 0.8);
+    document.getElementById('zoomResetBtn').onclick = () => { state.camera = { x: 0, y: 0, zoom: 1 }; renderCanvas(); };
+    document.getElementById('undoBtn').onclick = undo; document.getElementById('redoBtn').onclick = redo;
+    document.getElementById('clearBoardBtn').onclick = () => { if (!confirm('¿Limpiar el lienzo actual?')) return; state.strokes = []; state.items = []; clearSelection(); renderWorldItems(); renderCanvas(); pushHistory(); };
+    document.getElementById('saveJsonBtn').onclick = () => { syncActivePageToWorkspace(); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(workspace)], { type: 'application/json' })); a.download = `englishboard_${new Date().toISOString().slice(0, 10)}.json`; a.click(); };
+    document.getElementById('loadJsonBtn').onclick = () => document.getElementById('jsonFileInput').click();
+    document.getElementById('jsonFileInput').onchange = e => { const r = new FileReader(); r.onload = ev => { const d = JSON.parse(ev.target.result); if (d.notebooks) { Object.assign(workspace, d); loadPageIntoBoard(workspace.activePageId || getAllPages()[0].pg.id); } }; r.readAsText(e.target.files[0]); };
+
+    viewport.addEventListener('dragover', e => { e.preventDefault(); document.getElementById('dropOverlay').classList.remove('hidden'); document.getElementById('dropOverlay').classList.add('flex'); });
+    viewport.addEventListener('dragleave', () => { document.getElementById('dropOverlay').classList.add('hidden'); document.getElementById('dropOverlay').classList.remove('flex'); });
+    viewport.addEventListener('drop', e => { e.preventDefault(); document.getElementById('dropOverlay').classList.add('hidden'); document.getElementById('dropOverlay').classList.remove('flex'); Array.from(e.dataTransfer.files).forEach(handleFileUpload); });
+
+    // Atajos de teclado
+    window.addEventListener('keydown', (e) => {
+      if (e.altKey) {
+        const k = e.key.toLowerCase();
+        if (k === 'i') { e.preventDefault(); openModal('ipaModal'); renderIpaChart(); }
+        else if (k === 's') { e.preventDefault(); openModal('structureModal'); updateStructurePreview(); }
+        else if (k === 'v') { e.preventDefault(); openModal('vocabModal'); renderVocabTable(); }
+        else if (k === 'x') { e.preventDefault(); openModal('examModal'); }
+        else if (k === 'a') { e.preventDefault(); toggleAiDrawer(); }
+        else if (k === 'p') { e.preventDefault(); document.querySelector('[data-tool="pen"]').click(); }
+        else if (k === 'h') { e.preventDefault(); document.querySelector('[data-tool="highlighter"]').click(); }
+        else if (k === 'e') { e.preventDefault(); document.querySelector('[data-tool="eraser"]').click(); }
+        else if (k === 't') { e.preventDefault(); document.querySelector('[data-tool="note"]').click(); }
+      }
+      if ((e.ctrlKey || e.metaKey) && !['INPUT','TEXTAREA'].includes(e.target.tagName)) {
+        if (e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
+        else if (e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
+      }
+    });
+
+    window.addEventListener('resize', resizeCanvas);
+    window.onload = async () => {
+      const saved = await idbLoad('main_workspace');
+      if (saved?.notebooks?.length) Object.assign(workspace, saved); else initDefaultWorkspace();
+      initFirebaseIfConfigured();
+      resizeCanvas();
+      loadPageIntoBoard(workspace.activePageId || getAllPages()[0].pg.id);
+    };
+  </script>
+</body>
+</html>
